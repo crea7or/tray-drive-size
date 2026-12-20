@@ -4,13 +4,17 @@
 #include <windows.h>
 
 #define DRIVE_COUNT 26
+#define DRIVE_TOOLTIP_LENGTH 128
 
 typedef struct {
     double percent;
     unsigned level;
+    ULONGLONG freeBytes;
+    ULONGLONG allocatedBytes;
 } SpaceReading;
 
 BOOL MeasureSpace(ULONGLONG capacity, ULONGLONG freeBytes, SpaceReading *reading);
+void FormatDriveTooltip(WCHAR text[DRIVE_TOOLTIP_LENGTH], const SpaceReading *reading);
 BOOL ReadDriveSpace(unsigned drive, SpaceReading *reading);
 DWORD DiscoverDrives(void);
 

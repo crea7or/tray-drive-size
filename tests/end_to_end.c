@@ -470,6 +470,17 @@ static BOOL TestDriveInputs(void)
     SetEvent(polling.timer);
     REQUIRE(WaitForLevel(C_DRIVE, 11, TRUE) && before != shellImages[C_DRIVE + 1]);
     STEP("SWFN-68", "PASS all 15 levels reached the tray icon; the next poll changed the icon from 2 to 11 rows.");
+
+    Supply(C_DRIVE, 2000, 1000);
+    SetEvent(polling.timer);
+    REQUIRE(WaitForLevel(C_DRIVE, 7, TRUE));
+    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (1 KB)\nAllocated 50% (1 KB)"));
+    Supply(C_DRIVE, 4000, 2000);
+    d = queryCount[D_DRIVE];
+    SetEvent(polling.timer);
+    REQUIRE(WaitForCount(D_DRIVE, d + 1));
+    Pump();
+    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (2 KB)\nAllocated 50% (2 KB)"));
     validOther = shellImages[D_DRIVE + 1];
     for (index = 0; index < 3; ++index) {
         Supply(C_DRIVE, 7000, 7000);

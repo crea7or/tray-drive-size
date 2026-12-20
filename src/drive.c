@@ -29,6 +29,8 @@ BOOL MeasureSpace(ULONGLONG capacity, ULONGLONG freeBytes, SpaceReading *reading
         return FALSE;
 
     used = capacity - freeBytes;
+    reading->freeBytes = freeBytes;
+    reading->allocatedBytes = used;
     reading->percent = 100.0 * (double)used / (double)capacity;
     /* Compare whole bytes to exact half-step thresholds without overflowing. */
     for (level = 0; level < 14; ++level) {
@@ -40,6 +42,38 @@ BOOL MeasureSpace(ULONGLONG capacity, ULONGLONG freeBytes, SpaceReading *reading
     }
     reading->level = level;
     return TRUE;
+}
+
+static unsigned ScaleAmount(ULONGLONG *bytes)
+{
+    unsigned unit = 0;
+    while (*bytes >= 1000 && unit < 4) {
+        *bytes /= 1000;
+        ++unit;
+    }
+    return unit;
+}
+
+void FormatDriveTooltip(WCHAR text[DRIVE_TOOLTIP_LENGTH], const SpaceReading *reading)
+{
+    static const LPCWSTR units[] = {L"B", L"KB", L"MB", L"GB", L"TB"};
+    ULONGLONG freeAmount = reading->freeBytes, allocatedAmount = reading->allocatedBytes;
+    unsigned freeUnit = ScaleAmount(&freeAmount), allocatedUnit = ScaleAmount(&allocatedAmount);
+    unsigned allocatedPercent = (unsigned)reading->percent;
+
+    if (allocatedPercent < 100) {
+        ULONGLONG capacity = reading->freeBytes + reading->allocatedBytes;
+        unsigned numerator = 2 * allocatedPercent + 1;
+        ULONGLONG midpoint = (capacity / 200) * numerator +
+            ((capacity % 200) * numerator + 199) / 200;
+        if (reading->allocatedBytes >= midpoint)
+            ++allocatedPercent;
+    }
+
+    /* The largest scaled value is MAXULONGLONG / 10^12, which fits in UINT. */
+    wsprintfW(text, L"Free %u%% (%u %s)\nAllocated %u%% (%u %s)",
+              100 - allocatedPercent, (UINT)freeAmount, units[freeUnit],
+              allocatedPercent, (UINT)allocatedAmount, units[allocatedUnit]);
 }
 
 static BOOL BytesForUnits(ULONGLONG units, DWORD sectors, DWORD bytes, ULONGLONG *capacity)

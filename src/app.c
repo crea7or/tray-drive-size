@@ -238,7 +238,7 @@ static void RemoveTrayIcon(UINT id)
 
 static BOOL UpdateDriveIcon(unsigned drive, SIZE size)
 {
-    WCHAR tooltip[64];
+    WCHAR tooltip[DRIVE_TOOLTIP_LENGTH];
     IconSet *set = GetDriveIcons(&icons, drive, size, settings.freeColor, settings.allocatedColor,
                                  settings.drawDriveLetter != 0);
     DriveReading *reading = &readings[drive];
@@ -247,7 +247,7 @@ static BOOL UpdateDriveIcon(unsigned drive, SIZE size)
         return FALSE;
     if (!reading->valid)
         return PutTrayIcon(drive + 1, set->unavailable, L"Drive space unavailable");
-    wsprintfW(tooltip, L"%c:  %u%% allocated", L'A' + drive, (unsigned)(reading->space.percent + 0.5));
+    FormatDriveTooltip(tooltip, &reading->space);
     return PutTrayIcon(drive + 1, set->levels[reading->space.level], tooltip);
 }
 
@@ -297,7 +297,7 @@ static void SyncTray(void)
 static void UpdateReading(unsigned drive)
 {
     DriveReading reading;
-    BOOL imageChanged;
+    BOOL displayChanged;
     if (drive >= DRIVE_COUNT || !(settings.drives & (1u << drive)))
         return;
     EnterCriticalSection(&polling.lock);
@@ -305,11 +305,16 @@ static void UpdateReading(unsigned drive)
     LeaveCriticalSection(&polling.lock);
     if (reading.generation != polling.generation)
         return;
-    imageChanged = reading.valid != readings[drive].valid ||
-        (reading.valid && (reading.space.level != readings[drive].space.level ||
-         (unsigned)(reading.space.percent + 0.5) != (unsigned)(readings[drive].space.percent + 0.5)));
+    displayChanged = reading.valid != readings[drive].valid ||
+        (reading.valid && reading.space.level != readings[drive].space.level);
+    if (!displayChanged && reading.valid) {
+        WCHAR before[DRIVE_TOOLTIP_LENGTH], after[DRIVE_TOOLTIP_LENGTH];
+        FormatDriveTooltip(before, &readings[drive].space);
+        FormatDriveTooltip(after, &reading.space);
+        displayChanged = lstrcmpW(before, after) != 0;
+    }
     readings[drive] = reading;
-    if ((imageChanged || !added[drive + 1]) && !UpdateDriveIcon(drive, TrayIconSize()))
+    if ((displayChanged || !added[drive + 1]) && !UpdateDriveIcon(drive, TrayIconSize()))
         SetTimer(mainWindow, RETRY_TIMER, 1000, NULL);
 }
 

@@ -57,7 +57,7 @@ Requirement IDs: SWFN-4, SWFN-3, SWFN-35, SWFN-37, SWFN-38, SWFN-39, SWFN-40, SW
 
 ### Application core (SWFN-5)
 
-The application core reads drive space from Windows. It uses the Options settings (SWFN-6) to show drive space in the tray.
+The application core reads drive space from Windows. It uses the Options settings (SWFN-6) to show drive space in the tray. The drive tooltip shows free and allocated space as whole percentages and amounts.
 
 Space data is valid only if Windows gives successful read results. Total capacity must be greater than zero. Total free bytes must be from zero to total capacity.
 
@@ -68,6 +68,12 @@ Space data is valid only if Windows gives successful read results. Total capacit
 
 The fill levels, the rule for ties, and the indication for unavailable data are draft decisions.
 
-Requirement IDs: SWFN-55, SWFN-56, SWFN-57, SWFN-58, SWFN-60, SWFN-61, SWFN-62, SWFN-64, SWFN-66, SWFN-67, SWFN-69, SWFN-70, SWFN-71, SWFN-72, SWFN-73, SWFN-75, SWFN-76, SWFN-78, SWFN-79, SWFN-86, SWFN-87, SWFN-88, SWFN-89, SWFN-90, SWFN-92, SWFN-93, SWFN-108, SWFN-109.
+Requirement IDs: SWFN-55, SWFN-56, SWFN-57, SWFN-58, SWFN-60, SWFN-61, SWFN-62, SWFN-64, SWFN-66, SWFN-67, SWFN-69, SWFN-70, SWFN-71, SWFN-72, SWFN-73, SWFN-75, SWFN-76, SWFN-78, SWFN-79, SWFN-86, SWFN-87, SWFN-88, SWFN-89, SWFN-90, SWFN-92, SWFN-93, SWFN-108, SWFN-109, SWFN-115, SWFN-116, SWFN-117, SWFN-118.
+
+## Drive tooltip implementation
+
+The polling worker supplies free and allocated byte counts in each valid reading. The window thread shows both amounts and whole percentages on separate lines in the drive tooltip. The tooltip omits the drive letter. Each amount uses the largest applicable unit from B through TB, in powers of 1000, with no fractional digits. The window thread compares formatted text after each poll so the tooltip can change when the indicator's fill level stays the same. Unavailable drives retain their existing message.
+
+Requirements: SWFN-115, SWFN-116, SWFN-117, SWFN-118.
 
 Created with [Edireq](https://edireq.com).

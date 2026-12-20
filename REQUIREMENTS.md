@@ -256,7 +256,7 @@ Use a comma between letters. For example, use `Drives=C,E` for drives C and E. U
 
 #### [SWFN-5] Application core
 
-The application core reads drive space from Windows. It uses the Options settings (SWFN-6) to show drive space in the tray.
+The application core reads drive space from Windows. It uses the Options settings (SWFN-6) to show drive space in the tray. The drive tooltip shows free and allocated space as whole percentages and amounts.
 
 Space data is valid only if Windows gives successful read results. Total capacity must be greater than zero. Total free bytes must be from zero to total capacity.
 
@@ -398,5 +398,21 @@ Scale the fill area and border with the Windows small-icon dimensions.
 ##### [SWFN-109] Fill direction for allocated space
 
 The allocated space area must fill the rectangle from the bottom up.
+
+##### [SWFN-115] Free space in the drive tooltip
+
+If a drive has valid space data, its tray tooltip must show the free space percentage and amount. The tooltip must omit the drive letter.
+
+##### [SWFN-116] Allocated space in the drive tooltip
+
+If a drive has valid space data, its tray tooltip must show the allocated space percentage and amount. Show the allocated space on a separate line below the free space.
+
+##### [SWFN-117] Whole percentages in the drive tooltip
+
+The drive tooltip must show whole percentages. Round the allocated percentage to the nearest integer. Round a half upward. The free percentage is 100 minus the displayed allocated percentage.
+
+##### [SWFN-118] Whole units for drive space amounts
+
+The drive tooltip must show each amount in the largest applicable unit from B, KB, MB, GB, and TB. Use powers of 1000 bytes for the unit thresholds. For values below 1000 bytes, use B. Discard the fractional part.
 
 Created with [Edireq](https://edireq.com).

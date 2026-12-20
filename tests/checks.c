@@ -47,6 +47,36 @@ static BOOL CheckIntervals(void)
     return TRUE;
 }
 
+static BOOL CheckTooltip(void)
+{
+    static const ULONGLONG amounts[] = {
+        0, 999, 1000, 999999, 1000000, 999999999, 1000000000,
+        999999999999ull, 1000000000000ull, 1999999999999ull
+    };
+    static const LPCWSTR labels[] = {
+        L"0 B", L"999 B", L"1 KB", L"999 KB", L"1 MB", L"999 MB", L"1 GB",
+        L"999 GB", L"1 TB", L"1 TB"
+    };
+    WCHAR tooltip[DRIVE_TOOLTIP_LENGTH], expected[DRIVE_TOOLTIP_LENGTH];
+    SpaceReading reading;
+    unsigned i;
+    for (i = 0; i < ARRAYSIZE(amounts); ++i) {
+        if (amounts[i]) {
+            CHECK(MeasureSpace(2 * amounts[i], amounts[i], &reading));
+            FormatDriveTooltip(tooltip, &reading);
+            wsprintfW(expected, L"Free 50%% (%s)\nAllocated 50%% (%s)", labels[i], labels[i]);
+            CHECK(!lstrcmpW(tooltip, expected));
+        }
+    }
+    CHECK(MeasureSpace(200, 199, &reading));
+    FormatDriveTooltip(tooltip, &reading);
+    CHECK(!lstrcmpW(tooltip, L"Free 99% (199 B)\nAllocated 1% (1 B)"));
+    CHECK(MeasureSpace(MAXULONGLONG, 0, &reading));
+    FormatDriveTooltip(tooltip, &reading);
+    CHECK(!lstrcmpW(tooltip, L"Free 0% (0 B)\nAllocated 100% (18446744 TB)"));
+    return TRUE;
+}
+
 static BOOL CheckRegistryValues(void)
 {
     const WCHAR runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -291,7 +321,7 @@ static BOOL CheckLiveDrive(void)
 
 int main(void)
 {
-    if (!CheckSpace() || !CheckIntervals() || !CheckIconCache() || !CheckRectangles() ||
+    if (!CheckSpace() || !CheckIntervals() || !CheckTooltip() || !CheckIconCache() || !CheckRectangles() ||
         !CheckLiveDrive() || !CheckIsolatedSettings())
         return 1;
     puts("Passed rectangular fill boundaries, 64-bit capacity, a live drive read, interval input,");
