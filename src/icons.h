@@ -3,9 +3,12 @@
 
 #include "drive.h"
 
+enum { ICON_UNAVAILABLE = -1, ICON_PENDING = -2, ICON_SETS_PER_DRIVE = 2 };
+
 typedef struct {
-    HICON levels[15];
+    HICON levels[FILL_STEPS + 1];
     HICON unavailable;
+    HICON pending;
     COLORREF freeColor;
     COLORREF usedColor;
     int width;
@@ -15,7 +18,7 @@ typedef struct {
 } IconSet;
 
 typedef struct {
-    IconSet sets[DRIVE_COUNT][2];
+    IconSet sets[DRIVE_COUNT][ICON_SETS_PER_DRIVE];
     ULONGLONG useCount;
 } IconCache;
 

@@ -7,6 +7,12 @@
 #include <windowsx.h>
 
 enum { CACHE_COUNT = 16, SCAN_TIMER = 1, ROW_OPEN = 1, ROW_EXPLORE };
+enum { COLUMN_NAME, COLUMN_SIZE, COLUMN_COUNT };
+
+/* Item data of the "..." row. Other rows store their index in the visible listing. */
+#define PARENT_ROW ((LPARAM)-1)
+/* Length of a drive root such as "C:\". */
+#define ROOT_LENGTH 3
 
 typedef struct {
     WCHAR name[MAX_PATH];
@@ -35,6 +41,7 @@ static unsigned nextCache;
 static HANDLE scanThread;
 static Scan *scan;
 static BOOL refreshPending;
+static WCHAR displayedPath[MAX_PATH];
 static int sortColumn;
 static BOOL sortDescending;
 
@@ -49,6 +56,11 @@ static BOOL JoinPath(WCHAR result[MAX_PATH], LPCWSTR base, LPCWSTR name)
         lstrcatW(result, L"\\");
     lstrcatW(result, name);
     return TRUE;
+}
+
+static BOOL IsDriveRoot(LPCWSTR path)
+{
+    return lstrlenW(path) <= ROOT_LENGTH;
 }
 
 static BOOL Cancelled(Scan *job)
@@ -68,6 +80,17 @@ static HANDLE FindEntries(LPCWSTR folder, WIN32_FIND_DATAW *data)
         return FindFirstFileW(pattern, data);
     SetLastError(ERROR_FILENAME_EXCED_RANGE);
     return INVALID_HANDLE_VALUE;
+}
+
+/* Cloud placeholders and other reparse folders hold real data, so only junctions,
+   mount points and symbolic links count as directory links. */
+static BOOL IsDirectoryLink(const WIN32_FIND_DATAW *data)
+{
+    if (!(data->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        !(data->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        return FALSE;
+    return data->dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT ||
+        data->dwReserved0 == IO_REPARSE_TAG_SYMLINK;
 }
 
 static ULONGLONG FileSize(const WIN32_FIND_DATAW *data)
@@ -103,7 +126,7 @@ static BOOL SumFolder(Scan *job, LPCWSTR folder, ULONGLONG *bytes)
             continue;
         if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             WCHAR child[MAX_PATH];
-            if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            if (IsDirectoryLink(&data))
                 continue;
             if (!JoinPath(child, folder, data.cFileName) || !SumFolder(job, child, bytes))
                 complete = FALSE;
@@ -159,7 +182,7 @@ static int __cdecl CompareEntries(const void *a, const void *b)
 
     if (left->complete != right->complete)
         return left->complete ? -1 : 1;
-    if (sortColumn == 1) {
+    if (sortColumn == COLUMN_SIZE) {
         if (left->complete && left->bytes != right->bytes) {
             int sizeOrder = left->bytes < right->bytes ? -1 : 1;
             return sortDescending ? -sizeOrder : sizeOrder;
@@ -192,7 +215,7 @@ static DWORD WINAPI ScanFolder(void *state)
                 continue;
             lstrcpyW(entry.name, data.cFileName);
             entry.folder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            entry.link = entry.folder && (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+            entry.link = IsDirectoryLink(&data);
             if (!entry.folder) {
                 entry.bytes = FileSize(&data);
                 entry.complete = TRUE;
@@ -246,7 +269,7 @@ static void AddRow(int index, LPCWSTR name, LPCWSTR size, LPARAM identity)
     item.lParam = identity;
     index = ListView_InsertItem(entryList, &item);
     if (index >= 0)
-        ListView_SetItemText(entryList, index, 1, (LPWSTR)size);
+        ListView_SetItemText(entryList, index, COLUMN_SIZE, (LPWSTR)size);
 }
 
 static void FitColumns(void)
@@ -262,21 +285,31 @@ static void FitColumns(void)
         width -= GetSystemMetrics(SM_CXVSCROLL);
     width = max(0, width);
     sizeWidth = min(135, width / 2);
-    ListView_SetColumnWidth(entryList, 0, width - sizeWidth);
-    ListView_SetColumnWidth(entryList, 1, sizeWidth);
+    ListView_SetColumnWidth(entryList, COLUMN_NAME, width - sizeWidth);
+    ListView_SetColumnWidth(entryList, COLUMN_SIZE, sizeWidth);
 }
 
 static void DisplayListing(Listing *listing)
 {
     SIZE_T i;
     int row = 0;
+    WCHAR selected[MAX_PATH] = L"";
+    int top = 0;
+    BOOL samePath = !lstrcmpiW(displayedPath, currentPath);
+    if (samePath) {
+        int index = ListView_GetNextItem(entryList, -1, LVNI_SELECTED);
+        if (index >= 0)
+            ListView_GetItemText(entryList, index, COLUMN_NAME, selected, ARRAYSIZE(selected));
+        top = ListView_GetTopIndex(entryList);
+    }
+    lstrcpyW(displayedPath, currentPath);
     visible = listing;
     if (listing && listing->count > 1)
         qsort(listing->entries, listing->count, sizeof(*listing->entries), CompareEntries);
     SendMessageW(entryList, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(entryList);
-    if (lstrlenW(currentPath) > 3)
-        AddRow(row++, L"...", L"", -1);
+    if (!IsDriveRoot(currentPath))
+        AddRow(row++, L"...", L"", PARENT_ROW);
     if (listing) {
         for (i = 0; i < listing->count; ++i) {
             const Entry *entry = &listing->entries[i];
@@ -292,6 +325,21 @@ static void DisplayListing(Listing *listing)
         }
     }
     FitColumns();
+    if (samePath) {
+        RECT first;
+        if (selected[0]) {
+            LVFINDINFOW find = {0};
+            int index;
+            find.flags = LVFI_STRING;
+            find.psz = selected;
+            index = ListView_FindItem(entryList, -1, &find);
+            if (index >= 0)
+                ListView_SetItemState(entryList, index, LVIS_SELECTED | LVIS_FOCUSED,
+                                      LVIS_SELECTED | LVIS_FOCUSED);
+        }
+        if (top > 0 && ListView_GetItemRect(entryList, 0, &first, LVIR_BOUNDS))
+            ListView_Scroll(entryList, 0, top * (first.bottom - first.top));
+    }
     SendMessageW(entryList, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(entryList, NULL, TRUE);
 }
@@ -300,7 +348,7 @@ static void ShowSortDirection(void)
 {
     HWND header = ListView_GetHeader(entryList);
     int column;
-    for (column = 0; column < 2; ++column) {
+    for (column = 0; column < COLUMN_COUNT; ++column) {
         HDITEMW item = {0};
         item.mask = HDI_FORMAT;
         if (Header_GetItem(header, column, &item)) {
@@ -329,6 +377,14 @@ static void StartScan(void)
     SetWindowTextW(statusLabel, L"Could not start the scan.");
 }
 
+static void CancelScan(void)
+{
+    if (scan) {
+        InterlockedExchange(&scan->cancelled, TRUE);
+        CancelSynchronousIo(scanThread);
+    }
+}
+
 static void Navigate(LPCWSTR path)
 {
     lstrcpyW(currentPath, path);
@@ -337,8 +393,7 @@ static void Navigate(LPCWSTR path)
     ClearListing(&preview);
     SetWindowTextW(statusLabel, visible ? L"Refreshing cached sizes..." : L"Calculating sizes...");
     if (scan) {
-        InterlockedExchange(&scan->cancelled, TRUE);
-        CancelSynchronousIo(scanThread);
+        CancelScan();
         refreshPending = TRUE;
     } else {
         StartScan();
@@ -392,13 +447,14 @@ static BOOL FolderForRow(int index, WCHAR path[MAX_PATH])
     item.iItem = index;
     if (index < 0 || !ListView_GetItem(entryList, &item))
         return FALSE;
-    if (item.lParam == -1) {
+    if (item.lParam == PARENT_ROW) {
+        /* Cut the last path element, but keep the backslash of a drive root. */
         WCHAR *parent;
         lstrcpyW(path, currentPath);
         parent = path + lstrlenW(path);
-        while (parent > path + 3 && parent[-1] != L'\\')
+        while (parent > path + ROOT_LENGTH && parent[-1] != L'\\')
             --parent;
-        if (parent > path + 3)
+        if (parent > path + ROOT_LENGTH)
             --parent;
         *parent = L'\0';
         return TRUE;
@@ -472,10 +528,10 @@ static LRESULT CALLBACK SizeExplorerProc(HWND hwnd, UINT message, WPARAM wParam,
         column.mask = LVCF_TEXT | LVCF_WIDTH;
         column.pszText = L"Name";
         column.cx = 350;
-        ListView_InsertColumn(entryList, 0, &column);
+        ListView_InsertColumn(entryList, COLUMN_NAME, &column);
         column.pszText = L"Size";
         column.cx = 135;
-        ListView_InsertColumn(entryList, 1, &column);
+        ListView_InsertColumn(entryList, COLUMN_SIZE, &column);
         {
             HWND header = ListView_GetHeader(entryList);
             SetWindowLongPtrW(header, GWL_STYLE,
@@ -507,8 +563,9 @@ static LRESULT CALLBACK SizeExplorerProc(HWND hwnd, UINT message, WPARAM wParam,
                 ActivateRow(ListView_GetNextItem(entryList, -1, LVNI_FOCUSED));
             else if (notice->code == LVN_COLUMNCLICK) {
                 int column = ((NMLISTVIEW *)notice)->iSubItem;
-                if (column == 0 || column == 1) {
-                    sortDescending = column == sortColumn ? !sortDescending : column == 1;
+                if (column == COLUMN_NAME || column == COLUMN_SIZE) {
+                    /* A new Name sort starts ascending, a new Size sort descending. */
+                    sortDescending = column == sortColumn ? !sortDescending : column == COLUMN_SIZE;
                     sortColumn = column;
                     ShowSortDirection();
                     DisplayListing(visible);
@@ -533,14 +590,16 @@ static LRESULT CALLBACK SizeExplorerProc(HWND hwnd, UINT message, WPARAM wParam,
             PollScan();
         return 0;
     case WM_CLOSE:
+        /* Keep the cache, but stop reading the disk while the window is hidden. */
+        CancelScan();
+        refreshPending = FALSE;
         ShowWindow(hwnd, SW_HIDE);
         return 0;
     case WM_DESTROY: {
         unsigned i;
         KillTimer(hwnd, SCAN_TIMER);
         if (scan) {
-            InterlockedExchange(&scan->cancelled, TRUE);
-            CancelSynchronousIo(scanThread);
+            CancelScan();
             ReleaseScan(scan);
             CloseHandle(scanThread);
             scan = NULL;
@@ -549,6 +608,7 @@ static LRESULT CALLBACK SizeExplorerProc(HWND hwnd, UINT message, WPARAM wParam,
             ClearListing(&cache[i]);
         ClearListing(&preview);
         visible = NULL;
+        displayedPath[0] = L'\0';
         explorerWindow = NULL;
         refreshPending = FALSE;
         return 0;

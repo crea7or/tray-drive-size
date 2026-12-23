@@ -31,6 +31,8 @@ Section ID: SWFN-100-SEC-1
 
 Compare the displayed commit with Git HEAD. Repeat with a modified checkout and check for the (modified) suffix.
 
+Build from a copy of the source folder that is not a Git checkout. Check that the build succeeds with a warning and that About shows `unknown (not a Git checkout)`.
+
 #### [SWFN-15] Edireq website link
 
 **Verifies:** SWFN-14
@@ -167,6 +169,8 @@ Start a second copy in the same Windows session. Check that the second process s
 **Additional check**
 
 Focus a selected drive icon with the keyboard. Press Enter. Check that the same drive opens in Windows Explorer. Repeat on the no-selection icon and check that no Explorer window opens.
+
+Select a drive icon from the keyboard (Windows+B, arrow keys) and press Enter once. Check that exactly one Explorer window opens for that drive.
 
 ### 3 Application platform and build
 
@@ -347,7 +351,9 @@ Section ID: SWFN-100-SEC-4
 
 **Additional check**
 
-Set the Run entry to another executable path. Start a different copy. Check that the Run entry keeps the original path when the application starts and when Options is saved with automatic start off.
+Set the Run entry to another existing executable path. Start a different copy. Check that the Run entry keeps the original path when the application starts and when Options is saved with automatic start off.
+
+Point the Tray Drive Size Run entry at an executable path that does not exist. Start the application with automatic start on, and check that the entry now names the running executable. Point the entry at another existing copy and check that the entry is unchanged.
 
 #### [SWFN-54] Saved settings after restart
 
@@ -626,7 +632,7 @@ Set the drive letter checkbox in Options. Save Options.
 
 **Additional check**
 
-Delay the first read and check for Reading drive space... before the failure result. Make Windows reject all first drive icon registrations. Check that the fallback tray menu is available until a drive icon registers.
+Delay the first read and check for Reading drive space... and a gray hollow frame icon, distinct from the unavailable badge, before the failure result. Make Windows reject all first drive icon registrations. Check that the fallback tray menu is available until a drive icon registers. Then clear the selection while Windows also rejects the no-selection icon, and check that one earlier drive icon keeps the menu available.
 
 #### [SWFN-131] Size explorer navigation, sizes, and refresh
 
@@ -671,6 +677,12 @@ Make the window narrow and short enough that its rows do not fit. Check that all
 - Open shows the selected folder in Size explorer.
 - Open in Explorer opens the selected folder in Windows Explorer.
 - Open and Open in Explorer are unavailable on file rows.
+
+**Additional checks**
+
+- Open Size explorer at a drive root and close the window while sizes are still being calculated. Check that disk activity from the application stops.
+- Scroll down a long folder list, select an entry, and wait for the background read to finish. Check that the selection and scroll position stay.
+- Open a OneDrive folder. Check that its folders show sizes and are not labeled as directory links. Check that a junction is still labeled as a directory link.
 
 #### [SWFN-142] Free and used space in the drive tooltip
 

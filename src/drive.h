@@ -5,6 +5,21 @@
 
 #define DRIVE_COUNT 26
 #define DRIVE_TOOLTIP_LENGTH 128
+#define FILL_STEPS 14 /* Fill levels run from 0 through FILL_STEPS. */
+
+static __inline DWORD DriveBit(unsigned drive)
+{
+    return 1u << drive;
+}
+
+/* Writes "X:\" for the drive number. */
+static __inline void DriveRoot(WCHAR root[4], unsigned drive)
+{
+    root[0] = (WCHAR)(L'A' + drive);
+    root[1] = L':';
+    root[2] = L'\\';
+    root[3] = L'\0';
+}
 
 typedef struct {
     double percent;

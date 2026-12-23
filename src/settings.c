@@ -5,10 +5,33 @@ static const WCHAR runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Ru
 static const WCHAR applicationName[] = L"Tray Drive Size";
 static const WCHAR section[] = L"Options";
 static const WCHAR legacyUsedColorKey[] = L"AllocatedColor";
-static const WCHAR *const keys[] = {
+
+/* Key order matches the Settings fields that SaveSettings writes. */
+enum { KEY_DRIVES, KEY_FREE_COLOR, KEY_USED_COLOR, KEY_INTERVAL, KEY_AUTOMATIC_START,
+       KEY_DRAW_LETTER, KEY_COUNT };
+static const WCHAR *const keys[KEY_COUNT] = {
     L"Drives", L"FreeColor", L"UsedColor", L"PollingInterval",
     L"AutomaticStart", L"DrawDriveLetter"
 };
+
+/* Accepts only a nonempty run of decimal digits whose value is from low to high. */
+static BOOL ParseDecimal(const WCHAR *text, DWORD low, DWORD high, DWORD *result)
+{
+    DWORD value = 0;
+    if (!*text)
+        return FALSE;
+    for (; *text; ++text) {
+        if (*text < L'0' || *text > L'9' || value > high / 10)
+            return FALSE;
+        value = value * 10 + (DWORD)(*text - L'0');
+        if (value > high)
+            return FALSE;
+    }
+    if (value < low)
+        return FALSE;
+    *result = value;
+    return TRUE;
+}
 
 static BOOL ExecutableDirectory(WCHAR path[MAX_PATH])
 {
@@ -35,20 +58,12 @@ BOOL SettingsPath(WCHAR path[MAX_PATH])
 static DWORD ReadValue(const WCHAR *path, LPCWSTR key, DWORD fallback, DWORD low, DWORD high)
 {
     WCHAR text[24];
-    DWORD value = 0;
+    DWORD value;
     DWORD length = GetPrivateProfileStringW(section, key, L"", text, ARRAYSIZE(text), path);
-    DWORD index;
-    if (!length || length >= ARRAYSIZE(text) - 1)
+    /* A value that fills the buffer may have been cut short. */
+    if (length >= ARRAYSIZE(text) - 1 || !ParseDecimal(text, low, high, &value))
         return fallback;
-    for (index = 0; index < length; ++index) {
-        WCHAR digit = text[index];
-        if (digit < L'0' || digit > L'9' || value > high / 10)
-            return fallback;
-        value = value * 10 + (digit - L'0');
-        if (value > high)
-            return fallback;
-    }
-    return value >= low ? value : fallback;
+    return value;
 }
 
 static DWORD ReadDrives(const WCHAR *path)
@@ -56,12 +71,13 @@ static DWORD ReadDrives(const WCHAR *path)
     WCHAR value[256];
     LPCWSTR next = value;
     DWORD mask = 0;
-    DWORD length = GetPrivateProfileStringW(section, keys[0], L"", value, ARRAYSIZE(value), path);
+    DWORD length = GetPrivateProfileStringW(section, keys[KEY_DRIVES], L"", value,
+                                            ARRAYSIZE(value), path);
     if (!length || length >= ARRAYSIZE(value) - 1)
         return 0;
     /* Accept old decimal masks until the next save writes the letter list. */
     if (value[0] >= L'0' && value[0] <= L'9')
-        return ReadValue(path, keys[0], 0, 0, 0x03ffffff);
+        return ParseDecimal(value, 0, 0x03ffffff, &mask) ? mask : 0;
     do {
         WCHAR letter;
         while (*next == L' ' || *next == L'\t')
@@ -72,7 +88,7 @@ static DWORD ReadDrives(const WCHAR *path)
         if (letter < L'A' || letter > L'Z')
             return 0;
         ++next;
-        mask |= 1u << (letter - L'A');
+        mask |= DriveBit((unsigned)(letter - L'A'));
         while (*next == L' ' || *next == L'\t')
             ++next;
         if (!*next)
@@ -138,20 +154,7 @@ BOOL WriteWindowPosition(const WCHAR *name, POINT point)
 
 BOOL ParseInterval(const WCHAR *text, DWORD *interval)
 {
-    DWORD value = 0;
-    if (!*text)
-        return FALSE;
-    for (; *text; ++text) {
-        if (*text < L'0' || *text > L'9')
-            return FALSE;
-        value = value * 10 + (*text - L'0');
-        if (value > 60)
-            return FALSE;
-    }
-    if (!value)
-        return FALSE;
-    *interval = value;
-    return TRUE;
+    return ParseDecimal(text, MIN_INTERVAL, MAX_INTERVAL, interval);
 }
 
 void LoadSettings(Settings *settings)
@@ -163,12 +166,38 @@ void LoadSettings(Settings *settings)
     if (!SettingsPath(path))
         return;
     settings->drives = ReadDrives(path);
-    settings->freeColor = ReadColor(path, keys[1], defaults.freeColor);
-    settings->usedColor = ReadColor(path, keys[2],
+    settings->freeColor = ReadColor(path, keys[KEY_FREE_COLOR], defaults.freeColor);
+    settings->usedColor = ReadColor(path, keys[KEY_USED_COLOR],
         ReadColor(path, legacyUsedColorKey, defaults.usedColor));
-    settings->interval = ReadValue(path, keys[3], defaults.interval, 1, 60);
-    settings->automaticStart = ReadValue(path, keys[4], defaults.automaticStart, 0, 1);
-    settings->drawDriveLetter = ReadValue(path, keys[5], defaults.drawDriveLetter, 0, 1);
+    settings->interval = ReadValue(path, keys[KEY_INTERVAL], defaults.interval,
+                                   MIN_INTERVAL, MAX_INTERVAL);
+    settings->automaticStart = ReadValue(path, keys[KEY_AUTOMATIC_START],
+                                         defaults.automaticStart, 0, 1);
+    settings->drawDriveLetter = ReadValue(path, keys[KEY_DRAW_LETTER],
+                                          defaults.drawDriveLetter, 0, 1);
+}
+
+/* A Run entry is stale if the executable it names no longer exists. Other
+   failures, such as an unplugged removable drive, keep the other copy's entry. */
+static BOOL RunEntryIsStale(LPWSTR entry)
+{
+    LPWSTR path = entry;
+    DWORD attributes;
+    if (*path == L'"') {
+        LPWSTR end = ++path;
+        while (*end && *end != L'"')
+            ++end;
+        if (!*end)
+            return FALSE;
+        *end = L'\0';
+    }
+    if (!*path)
+        return TRUE;
+    attributes = GetFileAttributesW(path);
+    if (attributes != INVALID_FILE_ATTRIBUTES)
+        return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    attributes = GetLastError();
+    return attributes == ERROR_FILE_NOT_FOUND || attributes == ERROR_PATH_NOT_FOUND;
 }
 
 BOOL UpdateAutomaticStart(BOOL enabled)
@@ -188,16 +217,18 @@ BOOL UpdateAutomaticStart(BOOL enabled)
     result = RegGetValueW(HKEY_CURRENT_USER, runKey, applicationName, RRF_RT_REG_SZ,
                           NULL, existing, &bytes);
     if (result == ERROR_SUCCESS) {
-        if (lstrcmpiW(existing, command))
+        BOOL own = !lstrcmpiW(existing, command);
+        if (!own && !RunEntryIsStale(existing))
             return TRUE;
         if (!enabled)
             return RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, applicationName) == ERROR_SUCCESS;
+        if (own)
+            return TRUE;
+    } else if (result != ERROR_FILE_NOT_FOUND) {
+        return FALSE;
+    } else if (!enabled) {
         return TRUE;
     }
-    if (result != ERROR_FILE_NOT_FOUND)
-        return FALSE;
-    if (!enabled)
-        return TRUE;
     result = RegCreateKeyExW(HKEY_CURRENT_USER, runKey, 0, NULL, 0, KEY_SET_VALUE,
                             NULL, &key, NULL);
     if (result != ERROR_SUCCESS)
@@ -214,7 +245,7 @@ BOOL SaveSettings(const Settings *settings, const Settings *previous)
     WCHAR target[MAX_PATH];
     WCHAR temporary[MAX_PATH];
     WCHAR letters[52];
-    const DWORD values[] = {settings->drives, settings->freeColor, settings->usedColor,
+    const DWORD values[KEY_COUNT] = {settings->drives, settings->freeColor, settings->usedColor,
         settings->interval, settings->automaticStart, settings->drawDriveLetter};
     unsigned i;
     unsigned length = 0;
@@ -225,19 +256,19 @@ BOOL SaveSettings(const Settings *settings, const Settings *previous)
         return FALSE;
     if (!CopyFileW(target, temporary, FALSE) && GetLastError() != ERROR_FILE_NOT_FOUND)
         goto done;
-    for (i = 0; i < 26; ++i) {
-        if (settings->drives & (1u << i)) {
+    for (i = 0; i < DRIVE_COUNT; ++i) {
+        if (settings->drives & DriveBit(i)) {
             if (length)
                 letters[length++] = L',';
             letters[length++] = (WCHAR)(L'A' + i);
         }
     }
     letters[length] = L'\0';
-    if (!WritePrivateProfileStringW(section, keys[0], letters, temporary))
+    if (!WritePrivateProfileStringW(section, keys[KEY_DRIVES], letters, temporary))
         goto done;
-    for (i = 1; i < ARRAYSIZE(keys); ++i) {
+    for (i = KEY_DRIVES + 1; i < KEY_COUNT; ++i) {
         WCHAR text[16];
-        if (i <= 2)
+        if (i == KEY_FREE_COLOR || i == KEY_USED_COLOR)
             FormatOptionColor(text, values[i]);
         else
             wsprintfW(text, L"%u", values[i]);

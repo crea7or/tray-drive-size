@@ -31,6 +31,7 @@ static BOOL alertWasVisible;
 static WCHAR lastAlert[128];
 static HANDLE slowDriveGate;
 static BOOL blockDriveRegistration;
+static BOOL blockEmptyRegistration;
 static RECT testWorkArea;
 static BOOL useQuotaFixture;
 static WCHAR quotaVolume = L'A';
@@ -165,6 +166,8 @@ static BOOL WINAPI NotifyShell(DWORD message, PNOTIFYICONDATAW data)
     if (!id || id >= ICON_LIMIT)
         return FALSE;
     if (blockDriveRegistration && id <= DRIVE_COUNT && message == NIM_ADD)
+        return FALSE;
+    if (blockEmptyRegistration && id == DRIVE_COUNT + 1 && message == NIM_ADD)
         return FALSE;
     if (message == NIM_DELETE) {
         if (!shellIcons[id])
@@ -556,6 +559,8 @@ static BOOL TestUi(void)
         REQUIRE(exploreCalls == opened + 3 && !lstrcmpW(exploredDrive, root));
         SendMessageW(mainWindow, WM_TRAY, 0, MAKELPARAM(NIN_KEYSELECT, icon));
         REQUIRE(exploreCalls == opened + 4 && !lstrcmpW(exploredDrive, root));
+        SendMessageW(mainWindow, WM_TRAY, 0, MAKELPARAM(NIN_KEYSELECT, icon));
+        REQUIRE(exploreCalls == opened + 4);
         Menu(icon, MENU_OPTIONS);
         REQUIRE(optionsWindow && !aboutWindow);
         Command(optionsWindow, IDCANCEL);
@@ -622,7 +627,7 @@ static BOOL TestSlowDrive(void)
     Settings original = settings;
     Settings next = settings;
     LONG c = queryCount[C_DRIVE], d = queryCount[D_DRIVE];
-    BOOL fallback, pending, independent, failed;
+    BOOL fallback, pending, independent, failed, holder;
 
     slowDriveGate = CreateEventW(NULL, TRUE, FALSE, NULL);
     REQUIRE(slowDriveGate != NULL);
@@ -635,7 +640,9 @@ static BOOL TestSlowDrive(void)
     blockDriveRegistration = FALSE;
     SyncTray();
     pending = !lstrcmpW(shellTips[C_DRIVE + 1], L"Reading drive space...") &&
-        !(IconMask() & (1u << TRAY_EMPTY));
+        !(IconMask() & (1u << TRAY_EMPTY)) &&
+        shellImages[C_DRIVE + 1] == GetDriveIcons(&icons, C_DRIVE, TrayIconSize(), settings.freeColor,
+            settings.usedColor, settings.drawDriveLetter != 0)->pending;
     independent = WaitForCount(D_DRIVE, d + 1);
     SetEvent(polling.timer);
     independent = independent && WaitForCount(D_DRIVE, d + 2) &&
@@ -645,10 +652,17 @@ static BOOL TestSlowDrive(void)
         !lstrcmpW(shellTips[C_DRIVE + 1], L"Drive space unavailable");
     CloseHandle(slowDriveGate);
     slowDriveGate = NULL;
+    next.drives = 0;
+    blockEmptyRegistration = TRUE;
+    ApplySettings(&next);
+    holder = IconMask() == (1u << (C_DRIVE + 1));
+    blockEmptyRegistration = FALSE;
+    SyncTray();
+    holder = holder && IconMask() == (1u << TRAY_EMPTY);
     Supply(C_DRIVE, 7000, 3000);
     ApplySettings(&original);
-    REQUIRE(fallback && pending && independent && failed);
-    puts("PASS tray fallback, pending versus failed read, and continuing polls while another drive is blocked.");
+    REQUIRE(fallback && pending && independent && failed && holder);
+    puts("PASS tray fallback in both directions, pending versus failed read, and continuing polls while another drive is blocked.");
     return TRUE;
 }
 

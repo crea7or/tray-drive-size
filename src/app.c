@@ -16,7 +16,7 @@
 enum {
     WM_TRAY = WM_APP + 1, WM_READING, WM_DISCOVERY,
     TRAY_EMPTY = DRIVE_COUNT + 1, MENU_OPTIONS = 1, MENU_ABOUT, MENU_EXIT, MENU_EXPLORE, MENU_SIZE,
-    RETRY_TIMER = 1
+    RETRY_TIMER = 1, RETRY_DELAY_MS = 1000
 };
 
 typedef struct {
@@ -68,6 +68,19 @@ static HICON emptyIcon;
 static SIZE emptySize;
 static DWORD discoverySequence;
 static BOOL stopping;
+static UINT lastKeySelectIcon;
+static DWORD lastKeySelectTime;
+
+/* Tray icon IDs: drive icons use 1 through DRIVE_COUNT, the no-selection icon TRAY_EMPTY. */
+static UINT DriveIconId(unsigned drive)
+{
+    return drive + 1;
+}
+
+static void ScheduleTrayRetry(void)
+{
+    SetTimer(mainWindow, RETRY_TIMER, RETRY_DELAY_MS, NULL);
+}
 
 static void KeepDialogVisible(HWND window, const WCHAR *name)
 {
@@ -131,7 +144,7 @@ static void PollPass(DWORD drives, DWORD generation)
     EnterCriticalSection(&polling.lock);
     for (drive = 0; drive < DRIVE_COUNT; ++drive) {
         DriveWorker *worker = &polling.workers[drive];
-        if (!(drives & (1u << drive)) || worker->busy)
+        if (!(drives & DriveBit(drive)) || worker->busy)
             continue;
         if (!worker->ready)
             worker->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -295,11 +308,11 @@ static BOOL UpdateDriveIcon(unsigned drive, SIZE size)
     if (!set)
         return FALSE;
     if (!reading->completed)
-        return PutTrayIcon(drive + 1, set->unavailable, L"Reading drive space...");
+        return PutTrayIcon(DriveIconId(drive), set->pending, L"Reading drive space...");
     if (!reading->valid)
-        return PutTrayIcon(drive + 1, set->unavailable, L"Drive space unavailable");
+        return PutTrayIcon(DriveIconId(drive), set->unavailable, L"Drive space unavailable");
     FormatDriveTooltip(tooltip, &reading->space);
-    return PutTrayIcon(drive + 1, set->levels[reading->space.level], tooltip);
+    return PutTrayIcon(DriveIconId(drive), set->levels[reading->space.level], tooltip);
 }
 
 static BOOL UpdateEmptyIcon(SIZE size)
@@ -327,41 +340,48 @@ static void SyncTray(void)
     SIZE size = TrayIconSize();
     unsigned drive;
     BOOL success = TRUE;
-    BOOL haveDriveIcon = FALSE;
+    BOOL haveMenuIcon = FALSE;
 
-    if (!settings.drives && !UpdateEmptyIcon(size)) {
-        SetTimer(mainWindow, RETRY_TIMER, 1000, NULL);
-        return;
-    }
     for (drive = 0; drive < DRIVE_COUNT; ++drive) {
-        if (settings.drives & (1u << drive)) {
+        if (settings.drives & DriveBit(drive)) {
             if (!UpdateDriveIcon(drive, size))
                 success = FALSE;
-            if (added[drive + 1])
-                haveDriveIcon = TRUE;
-        } else {
-            RemoveTrayIcon(drive + 1);
+            if (added[DriveIconId(drive)])
+                haveMenuIcon = TRUE;
         }
     }
-    if (haveDriveIcon)
+    if (haveMenuIcon) {
         RemoveTrayIcon(TRAY_EMPTY);
-    else if (settings.drives)
-        UpdateEmptyIcon(size);
+    } else if (UpdateEmptyIcon(size)) {
+        haveMenuIcon = TRUE;
+    } else {
+        success = FALSE;
+    }
+    /* Remove unselected drive icons, but keep one as the menu until another icon registers. */
+    for (drive = 0; drive < DRIVE_COUNT; ++drive) {
+        if (settings.drives & DriveBit(drive))
+            continue;
+        if (!haveMenuIcon && added[DriveIconId(drive)])
+            haveMenuIcon = TRUE;
+        else
+            RemoveTrayIcon(DriveIconId(drive));
+    }
     if (success)
         KillTimer(mainWindow, RETRY_TIMER);
     else
-        SetTimer(mainWindow, RETRY_TIMER, 1000, NULL);
+        ScheduleTrayRetry();
 }
 
 static void UpdateReading(unsigned drive)
 {
     DriveReading reading;
     BOOL displayChanged;
-    if (drive >= DRIVE_COUNT || !(settings.drives & (1u << drive)))
+    if (drive >= DRIVE_COUNT || !(settings.drives & DriveBit(drive)))
         return;
     EnterCriticalSection(&polling.lock);
     reading = polling.latest[drive];
     LeaveCriticalSection(&polling.lock);
+    /* Only this thread changes the generation, so it can be read without the lock. */
     if (reading.generation != polling.generation)
         return;
     displayChanged = reading.completed != readings[drive].completed ||
@@ -374,11 +394,11 @@ static void UpdateReading(unsigned drive)
         displayChanged = lstrcmpW(before, after) != 0;
     }
     readings[drive] = reading;
-    if (displayChanged || !added[drive + 1]) {
+    if (displayChanged || !added[DriveIconId(drive)]) {
         if (UpdateDriveIcon(drive, TrayIconSize()))
             RemoveTrayIcon(TRAY_EMPTY);
         else
-            SetTimer(mainWindow, RETRY_TIMER, 1000, NULL);
+            ScheduleTrayRetry();
     }
 }
 
@@ -388,7 +408,7 @@ static void ApplySettings(const Settings *changed)
     BOOL scheduleChanged = changedDrives || settings.interval != changed->interval;
     unsigned drive;
     for (drive = 0; drive < DRIVE_COUNT; ++drive)
-        if (changedDrives & (1u << drive))
+        if (changedDrives & DriveBit(drive))
             ZeroMemory(&readings[drive], sizeof(readings[drive]));
     settings = *changed;
     if (scheduleChanged)
@@ -472,7 +492,7 @@ static void PopulateDriveList(HWND dialog, DWORD drives)
     options.listed = drives;
     ListView_DeleteAllItems(list);
     for (drive = 0; drive < DRIVE_COUNT; ++drive) {
-        if (drives & (1u << drive)) {
+        if (drives & DriveBit(drive)) {
             WCHAR label[] = { (WCHAR)(L'A' + drive), L':', L'\0' };
             LVITEMW item = {0};
             int index;
@@ -482,7 +502,7 @@ static void PopulateDriveList(HWND dialog, DWORD drives)
             item.lParam = drive;
             index = ListView_InsertItem(list, &item);
             if (index >= 0)
-                ListView_SetCheckState(list, index, (options.draft.drives & (1u << drive)) != 0);
+                ListView_SetCheckState(list, index, (options.draft.drives & DriveBit(drive)) != 0);
         }
     }
 }
@@ -506,7 +526,7 @@ static BOOL SaveOptions(HWND dialog)
         item.mask = LVIF_PARAM;
         item.iItem = index;
         if (ListView_GetItem(list, &item) && ListView_GetCheckState(list, index))
-            options.draft.drives |= 1u << (unsigned)item.lParam;
+            options.draft.drives |= DriveBit((unsigned)item.lParam);
     }
     options.draft.automaticStart = IsDlgButtonChecked(dialog, IDC_AUTOSTART) == BST_CHECKED;
     options.draft.drawDriveLetter = IsDlgButtonChecked(dialog, IDC_DRIVE_LETTER) == BST_CHECKED;
@@ -642,16 +662,21 @@ static void ExitApplication(void)
     DestroyWindow(mainWindow);
 }
 
+static unsigned IconDrive(UINT icon)
+{
+    return icon - 1;
+}
+
 static BOOL IsSelectedDriveIcon(UINT icon)
 {
-    return icon > 0 && icon <= DRIVE_COUNT && (settings.drives & (1u << (icon - 1)));
+    return icon > 0 && icon <= DRIVE_COUNT && (settings.drives & DriveBit(IconDrive(icon)));
 }
 
 static void OpenDriveInExplorer(UINT icon)
 {
-    WCHAR root[] = L"A:\\";
+    WCHAR root[4];
     if (IsSelectedDriveIcon(icon)) {
-        root[0] = (WCHAR)(L'A' + icon - 1);
+        DriveRoot(root, IconDrive(icon));
         ShellExecuteW(mainWindow, L"explore", root, NULL, NULL, SW_SHOWNORMAL);
     }
 }
@@ -686,7 +711,7 @@ static void ShowTrayMenu(POINT point, UINT icon)
         break;
     case MENU_SIZE:
         if (IsSelectedDriveIcon(icon))
-            OpenSizeExplorer(mainWindow, (WCHAR)(L'A' + icon - 1));
+            OpenSizeExplorer(mainWindow, (WCHAR)(L'A' + IconDrive(icon)));
         break;
     case MENU_OPTIONS:
         OpenDialog(&optionsWindow, IDD_OPTIONS, OptionsDialog);
@@ -715,7 +740,14 @@ static LRESULT CALLBACK MainProc(HWND window, UINT message, WPARAM wParam, LPARA
         BOOL legacy = !icon && wParam > 0 && wParam <= TRAY_EMPTY && !version4[wParam];
         if (legacy)
             icon = (UINT)wParam;
-        if (event == WM_LBUTTONDBLCLK || event == NIN_KEYSELECT) {
+        if (event == NIN_KEYSELECT) {
+            /* Some Windows versions send NIN_KEYSELECT twice for one Enter key press. */
+            DWORD now = GetTickCount();
+            if (icon != lastKeySelectIcon || now - lastKeySelectTime >= GetDoubleClickTime())
+                OpenDriveInExplorer(icon);
+            lastKeySelectIcon = icon;
+            lastKeySelectTime = now;
+        } else if (event == WM_LBUTTONDBLCLK) {
             OpenDriveInExplorer(icon);
         } else if (event == WM_CONTEXTMENU || (legacy && event == WM_RBUTTONUP)) {
             POINT point;

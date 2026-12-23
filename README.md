@@ -25,7 +25,7 @@ Build via powershell:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-The build uses Git, Visual Studio C++ Build Tools with x86 support, and the Windows SDK. It creates `build\TrayDriveSize.exe`, a native x86 Windows executable with a Windows 7 subsystem target. The linker uses the supplied `libs\msvcrt.lib`. About shows the build version and Git checkout commit, with `(modified)` if the checkout had uncommitted changes.
+The build uses Git, Visual Studio C++ Build Tools with x86 support, and the Windows SDK. It creates `build\TrayDriveSize.exe`, a native x86 Windows executable with a Windows 7 subsystem target. The linker uses the supplied `libs\msvcrt.lib`. About shows the build version and Git checkout commit, with `(modified)` if the checkout had uncommitted changes. A source folder without Git builds with a warning, and About shows an unknown commit.
 
 Run the app from a writable folder so it can save its INI file. The INI stores drive letters such as `Drives=C,E` and colors as `#RRGGBB`. Older numeric values still load.
 

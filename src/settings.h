@@ -2,6 +2,11 @@
 #define TDS_SETTINGS_H
 
 #include <windows.h>
+#include "drive.h"
+
+/* Permitted polling interval in seconds. */
+#define MIN_INTERVAL 1
+#define MAX_INTERVAL 60
 
 typedef struct {
     DWORD drives;

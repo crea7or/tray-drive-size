@@ -122,13 +122,38 @@ static BOOL CheckRegistryValues(void)
                           command, &bytes) == ERROR_FILE_NOT_FOUND);
     }
     {
-        const WCHAR otherCopy[] = L"\"E:\\Other copy\\TrayDriveSize.exe\"";
+        /* An existing file stands in for another copy of the application. */
+        WCHAR otherCopy[MAX_PATH + 2];
+        WCHAR system[MAX_PATH];
+        WCHAR staleCopy[MAX_PATH + 2];
+        WCHAR own[MAX_PATH + 2];
+        DWORD length;
+        CHECK(GetSystemDirectoryW(system, ARRAYSIZE(system)));
+        wsprintfW(otherCopy, L"\"%s\\kernel32.dll\"", system);
+        wsprintfW(staleCopy, L"\"%s\\Missing folder 7f3c\\TrayDriveSize.exe\"", system);
         CHECK(RegSetKeyValueW(HKEY_CURRENT_USER, runKey, name, REG_SZ, otherCopy,
-                             sizeof(otherCopy)) == ERROR_SUCCESS);
+                             (lstrlenW(otherCopy) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS);
         CHECK(UpdateAutomaticStart(TRUE) && UpdateAutomaticStart(FALSE));
         bytes = sizeof(command);
         CHECK(RegGetValueW(HKEY_CURRENT_USER, runKey, name, RRF_RT_REG_SZ, NULL,
                           command, &bytes) == ERROR_SUCCESS && !lstrcmpW(command, otherCopy));
+
+        own[0] = L'"';
+        length = GetModuleFileNameW(NULL, own + 1, MAX_PATH);
+        CHECK(length && length < MAX_PATH);
+        lstrcatW(own, L"\"");
+        CHECK(RegSetKeyValueW(HKEY_CURRENT_USER, runKey, name, REG_SZ, staleCopy,
+                             (lstrlenW(staleCopy) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS);
+        CHECK(UpdateAutomaticStart(TRUE));
+        bytes = sizeof(command);
+        CHECK(RegGetValueW(HKEY_CURRENT_USER, runKey, name, RRF_RT_REG_SZ, NULL,
+                          command, &bytes) == ERROR_SUCCESS && !lstrcmpiW(command, own));
+        CHECK(RegSetKeyValueW(HKEY_CURRENT_USER, runKey, name, REG_SZ, staleCopy,
+                             (lstrlenW(staleCopy) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS);
+        CHECK(UpdateAutomaticStart(FALSE));
+        bytes = sizeof(command);
+        CHECK(RegGetValueW(HKEY_CURRENT_USER, runKey, name, RRF_RT_REG_SZ, NULL,
+                          command, &bytes) == ERROR_FILE_NOT_FOUND);
     }
     return TRUE;
 }
@@ -272,6 +297,10 @@ static BOOL CheckIconCache(void)
           (pixels[4 * 16 + 6] & 0xffffff) == 0xffffff &&
           (pixels[3 * 16 + 6] & 0xffffff) == 0 &&
           (pixels[7 * 16 + 2] & 0xffffff) == 0x5b646e);
+    CHECK(first->pending != NULL && first->pending != first->unavailable);
+    CHECK(ReadIconPixels(first->pending, pixels) &&
+          (pixels[1 * 16 + 8] & 0xffffff) == 0x5b646e &&
+          pixels[2 * 16 + 2] == 0);
     original = first->levels[3];
     second = GetDriveIcons(&cache, 2, baseSize, freeColor, usedColor, TRUE);
     CHECK(second != NULL && second->levels[3] == original);

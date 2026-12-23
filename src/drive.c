@@ -33,10 +33,11 @@ BOOL MeasureSpace(ULONGLONG capacity, ULONGLONG freeBytes, SpaceReading *reading
     reading->usedBytes = used;
     reading->percent = 100.0 * (double)used / (double)capacity;
     /* Compare whole bytes to exact half-step thresholds without overflowing. */
-    for (level = 0; level < 14; ++level) {
+    for (level = 0; level < FILL_STEPS; ++level) {
+        const unsigned halfSteps = 2 * FILL_STEPS;
         unsigned numerator = level * 2 + 1;
-        ULONGLONG midpoint = (capacity / 28) * numerator +
-            ((capacity % 28) * numerator + 27) / 28;
+        ULONGLONG midpoint = (capacity / halfSteps) * numerator +
+            ((capacity % halfSteps) * numerator + halfSteps - 1) / halfSteps;
         if (used < midpoint)
             break;
     }
@@ -173,7 +174,7 @@ static BOOL ReadNtfsCapacity(const WCHAR *root, ULONGLONG *capacity)
 
 BOOL ReadDriveSpace(unsigned drive, SpaceReading *reading)
 {
-    WCHAR root[] = L"A:\\";
+    WCHAR root[4];
     ULARGE_INTEGER callerCapacity;
     ULARGE_INTEGER freeBytes;
     ULONGLONG capacity;
@@ -183,7 +184,7 @@ BOOL ReadDriveSpace(unsigned drive, SpaceReading *reading)
     BOOL changedMode;
     BOOL result = FALSE;
 
-    root[0] = (WCHAR)(L'A' + drive);
+    DriveRoot(root, drive);
     changedMode = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &previousMode);
     if (GetDiskFreeSpaceExW(root, NULL, &callerCapacity, &freeBytes)) {
         readDiskSpace = (ReadDiskSpace)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
@@ -211,7 +212,7 @@ DWORD DiscoverDrives(void)
     unsigned drive;
 
     for (drive = 0; drive < DRIVE_COUNT; ++drive) {
-        DWORD bit = 1u << drive;
+        DWORD bit = DriveBit(drive);
         if ((present & bit) && ReadDriveSpace(drive, &reading))
             valid |= bit;
     }

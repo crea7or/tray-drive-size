@@ -1,5 +1,8 @@
 #include "icons.h"
 
+/* Gray for icons that show no fill level: unavailable data and a pending first read. */
+#define NO_LEVEL_GRAY RGB(91, 100, 110)
+
 /* Five by seven pixel letters. The stroke is drawn before the letter. */
 static const BYTE letters[DRIVE_COUNT][7] = {
     {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30},
@@ -86,7 +89,7 @@ static HICON MakeDriveIcon(unsigned drive, SIZE size, int level, COLORREF freeCo
     int y;
     int borderX = max(1, MulDiv(size.cx, 1, 16));
     int borderY = max(1, MulDiv(size.cy, 1, 16));
-    int filled = level < 0 ? 0 : MulDiv(size.cy - 2 * borderY, level, 14);
+    int filled = level < 0 ? 0 : MulDiv(size.cy - 2 * borderY, level, FILL_STEPS);
 
     if (size.cx < 8 || size.cy < 8)
         return NULL;
@@ -110,11 +113,17 @@ static HICON MakeDriveIcon(unsigned drive, SIZE size, int level, COLORREF freeCo
             for (x = 0; x < size.cx; ++x) {
                 double dx = (2.0 * x + 1 - size.cx) / (size.cx - 1);
                 double dy = (2.0 * y + 1 - size.cy) / (size.cy - 1);
-                if (level < 0) {
+                BOOL inside = x >= borderX && x < size.cx - borderX &&
+                    y >= borderY && y < size.cy - borderY;
+                if (level == ICON_UNAVAILABLE) {
                     if (fabs(dx) < 0.82 && fabs(dy) < 0.86)
-                        pixels[y * size.cx + x] = OpaquePixel(RGB(91, 100, 110));
-                } else if (x >= borderX && x < size.cx - borderX &&
-                           y >= borderY && y < size.cy - borderY) {
+                        pixels[y * size.cx + x] = OpaquePixel(NO_LEVEL_GRAY);
+                } else if (level == ICON_PENDING) {
+                    /* A hollow frame: the drive is selected but its first read is not back yet. */
+                    if (inside && (x < 2 * borderX || x >= size.cx - 2 * borderX ||
+                                   y < 2 * borderY || y >= size.cy - 2 * borderY))
+                        pixels[y * size.cx + x] = OpaquePixel(NO_LEVEL_GRAY);
+                } else if (inside) {
                     pixels[y * size.cx + x] = OpaquePixel(
                         y >= size.cy - borderY - filled ? usedColor : freeColor);
                 }
@@ -142,6 +151,8 @@ static void FreeIconSet(IconSet *set)
             DestroyIcon(set->levels[level]);
     if (set->unavailable)
         DestroyIcon(set->unavailable);
+    if (set->pending)
+        DestroyIcon(set->pending);
     ZeroMemory(set, sizeof(*set));
 }
 
@@ -169,8 +180,9 @@ IconSet *GetDriveIcons(IconCache *cache, unsigned drive, SIZE size,
             return NULL;
         }
     }
-    fresh.unavailable = MakeDriveIcon(drive, size, -1, freeColor, usedColor, drawDriveLetter);
-    if (!fresh.unavailable) {
+    fresh.unavailable = MakeDriveIcon(drive, size, ICON_UNAVAILABLE, freeColor, usedColor, drawDriveLetter);
+    fresh.pending = MakeDriveIcon(drive, size, ICON_PENDING, freeColor, usedColor, drawDriveLetter);
+    if (!fresh.unavailable || !fresh.pending) {
         FreeIconSet(&fresh);
         return NULL;
     }
@@ -180,7 +192,11 @@ IconSet *GetDriveIcons(IconCache *cache, unsigned drive, SIZE size,
     fresh.usedColor = usedColor;
     fresh.drawDriveLetter = drawDriveLetter;
     fresh.lastUse = ++cache->useCount;
-    slot = sets[0].lastUse <= sets[1].lastUse ? &sets[0] : &sets[1];
+    /* Replace the least recently used set for this drive. */
+    slot = &sets[0];
+    for (index = 1; index < ARRAYSIZE(cache->sets[0]); ++index)
+        if (sets[index].lastUse < slot->lastUse)
+            slot = &sets[index];
     FreeIconSet(slot);
     *slot = fresh;
     return slot;

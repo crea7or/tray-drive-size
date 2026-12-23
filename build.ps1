@@ -31,6 +31,24 @@ function Invoke-IsolatedTest([string] $Executable) {
     }
 }
 
+# Returns the checkout commit, or nothing if the project folder is not the top of a Git checkout.
+function Get-SourceCommit {
+    if (!(Get-Command git -ErrorAction SilentlyContinue)) { return $null }
+    # Windows PowerShell turns redirected native error output into errors under 'Stop'.
+    $ErrorActionPreference = 'Continue'
+    $top = & git -C $root rev-parse --show-toplevel 2>$null
+    if ($LASTEXITCODE -ne 0 -or !$top) { return $null }
+    $normalize = { param($path) [IO.Path]::GetFullPath("$path".Trim()).TrimEnd('\', '/') }
+    if ((& $normalize $top) -ne (& $normalize $root)) { return $null }
+    $head = & git -C $root rev-parse --verify --quiet HEAD 2>$null
+    if ($LASTEXITCODE -ne 0 -or !$head) { return $null }
+    $changes = & git -C $root status --porcelain --untracked-files=normal 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $commit = "$head".Trim()
+    if ($changes) { $commit += ' (modified)' }
+    return $commit
+}
+
 Push-Location $root
 try {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -53,9 +71,11 @@ try {
     $include = @((Join-Path $vc 'include'), $output)
     $include += @('shared', 'um', 'ucrt') | ForEach-Object { Join-Path $sdkVersion.FullName $_ }
 
-    $commit = Invoke-BuildTool git @('rev-parse', '--verify', 'HEAD')
-    $workingTree = Invoke-BuildTool git @('status', '--porcelain', '--untracked-files=normal')
-    if ($workingTree) { $commit += ' (modified)' }
+    $commit = Get-SourceCommit
+    if (!$commit) {
+        $commit = 'unknown (not a Git checkout)'
+        Write-Warning 'The source folder is not a Git checkout. About will show an unknown commit.'
+    }
     Set-Content -LiteralPath (Join-Path $output 'build_commit.h') -Encoding ascii -Value (
         '#define TDS_SOURCE_COMMIT L"' + $commit + '"')
     if ($PrepareOnly) { return }

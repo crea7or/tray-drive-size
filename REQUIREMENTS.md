@@ -26,6 +26,8 @@ The About window must show the full Git commit ID of the source checkout used fo
 
 If the checkout has uncommitted changes, the build must append `(modified)` to the commit ID.
 
+If the project folder is not the top folder of a Git checkout, the build must still succeed, and the About window must show `unknown (not a Git checkout)` in place of the commit ID.
+
 ##### [SWFN-12] Copyright notice in the About window
 
 The About window must show `Built with Edireq (c) 2026`.
@@ -108,15 +110,11 @@ If the user selects Size explorer, the application must open the Size explorer w
 
 If the user activates a selected drive icon with Enter, the application must run Open in Explorer for that drive.
 
+Some Windows versions report one Enter key press twice. A second report for the same icon within the Windows double-click time must not open another Explorer window.
+
 #### [SWFN-7] Application platform and build
 
 These requirements specify the Windows platform, the build, and the permitted application dependencies.
-
-**Open decisions**
-
-- Specify the maximum release executable size in bytes. Identify the build configuration and the files to measure.
-- Specify the maximum times for application startup and tray icon updates. Specify the test computer, Windows version, drive count, and workload.
-- Specify the supported Windows releases after Windows 7.
 
 ##### [SWFN-26] Windows 7 compatibility
 
@@ -198,7 +196,7 @@ The Options window must accept each whole number of seconds from 1 to 60 as a po
 
 The Options window must keep the saved polling interval if the user tries to save an invalid value.
 
-An invalid value is any input other than a whole number from 1 to 60.
+An invalid value is any input other than a whole number from 1 to 60. In that case the application must save no Options changes, keep the Options window open, and show a message that gives the valid range.
 
 ##### [SWFN-46] Default polling interval
 
@@ -214,11 +212,11 @@ If there are no saved settings, the automatic start checkbox must have a check m
 
 ##### [SWFN-50] Start at sign-in when enabled
 
-After the first manual start, the application must register the current executable to start at Windows sign-in if automatic start is on and no Tray Drive Size Run entry exists.
+Each time the application starts, it must register the current executable to start at Windows sign-in if automatic start is on and no Tray Drive Size Run entry exists, or the existing entry is stale (SWFN-149).
 
 ##### [SWFN-51] Automatic start off
 
-If the user saves Options with automatic start off, the application must remove the Windows sign-in entry for that executable if it exists.
+If automatic start is off when the application starts or when the user saves Options, the application must remove the Windows sign-in entry for that executable, or a stale entry (SWFN-149), if it exists.
 
 ##### [SWFN-53] Restore the drive selection
 
@@ -262,7 +260,9 @@ If the application starts again, the Options window must show the saved drive le
 
 ##### [SWFN-98] INI file for Options settings
 
-The application must save its Options settings to an INI file in the writable directory that contains its executable.
+The application must save its Options settings to an INI file in the directory that contains its executable.
+
+The user must run the application from a writable directory. If the directory is not writable, SWFN-150 applies.
 
 ##### [SWFN-101] Save the Options window position
 
@@ -288,6 +288,8 @@ Separate letters with commas. Use an empty value if no drives are selected. When
 
 The application must leave the Windows sign-in entry unchanged if it points to a different copy of Tray Drive Size.
 
+An entry is stale if Windows reports that the executable it names does not exist. The application must treat a stale entry as its own. Keep the entry if the executable cannot be checked for another reason, such as a removable drive that is not connected.
+
 ##### [SWFN-150] Message if Options cannot be saved
 
 If the application cannot save Options, it must show a message that identifies the writable application folder as a requirement.
@@ -305,13 +307,6 @@ The application must save each color setting in the INI file as a hexadecimal RG
 The application core reads drive space from Windows. It uses the Options settings (SWFN-6) to show drive space in the tray. The drive tooltip shows free and used space as whole percentages and amounts. The Size explorer lists files and folders, shows cached sizes, and refreshes them in the background.
 
 Space data is valid only if Windows gives successful read results. Total capacity must be greater than zero. Total free bytes must be from zero to total capacity.
-
-**Open decisions**
-
-- Specify the permitted difference between scheduled and actual poll times. Specify the test workload.
-- Decide if a future revision must support drives without a drive letter.
-
-The fill levels, the rule for ties, and the indication for unavailable data are draft decisions.
 
 **Windows references**
 
@@ -348,6 +343,8 @@ The application must show exactly one tray icon for each selected drive.
 ##### [SWFN-62] No-selection icon during monitoring
 
 If one or more drives are selected, the tray must have no icon for the state with no selected drives.
+
+Exception: the application keeps the no-selection icon as the fallback menu while no selected drive icon is registered (SWFN-143).
 
 ##### [SWFN-64] Restore tray icons after taskbar creation
 
@@ -417,13 +414,15 @@ If no drives are selected, the application must show `No drives selected` in the
 
 The application must show no drive icon for a drive that the user did not select.
 
+Exception: the application can keep one previously registered drive icon as the menu until another icon registers (SWFN-143).
+
 ##### [SWFN-89] Used space color in drive indicators
 
 The application must use the used space color in Options for the filled area of each rectangular indicator.
 
 ##### [SWFN-90] Drive letter when space data is unavailable
 
-If the saved drive letter setting is on, the tray icon for unavailable space data must show its drive letter.
+If the saved drive letter setting is on, the tray icon for unavailable space data must show its drive letter. The icon for a pending first read (SWFN-144) must also show its drive letter.
 
 ##### [SWFN-92] Badge for unavailable drive space
 
@@ -469,7 +468,9 @@ The Size explorer window must show each file's data length in the units specifie
 
 ##### [SWFN-123] Folder sizes in Size explorer
 
-The Size explorer window must show the sum of the data lengths of the files in each folder and its subfolders. Omit directory links from this calculation.
+The Size explorer window must show the sum of the data lengths of the files in each folder and its subfolders. Omit directory links from this calculation. Directory links are junctions, volume mount points, and symbolic links. Other reparse-point folders, such as cloud file placeholders, are ordinary folders.
+
+A file with several hard links is counted once for each link.
 
 ##### [SWFN-124] Whole size units in Size explorer
 
@@ -491,13 +492,19 @@ If cached results exist for a folder, Size explorer must show them when the user
 
 When the user opens or revisits a folder, Size explorer must read its current sizes in the background.
 
+If the user closes the Size explorer window, the application must stop the background read. Keep the cached results.
+
 ##### [SWFN-129] Apply current results in Size explorer
 
 When a successful background read supplies results for the folder still open in Size explorer, Size explorer must show those results in the list.
 
+When the list is redrawn for the same folder, keep the selected entry and the scroll position.
+
 ##### [SWFN-130] Indicate incomplete size data
 
 If a read cannot determine a folder's full size, Size explorer must mark its displayed size as incomplete. An omitted directory link is identified as a link.
+
+A path longer than the Windows `MAX_PATH` limit of 260 characters cannot be read, so the folder that contains it is marked as incomplete.
 
 ##### [SWFN-132] Grid lines in Size explorer
 
@@ -523,7 +530,7 @@ When Size explorer sorts the list, the parent entry labeled `...` must stay at t
 
 ##### [SWFN-140] Open folders from the Size explorer context menu
 
-If the user selects Open from an ordinary folder or parent row context menu, Size explorer must open the same folder as a double-click on that row.
+If the user selects Open from an ordinary folder or parent row context menu, Size explorer must open the same folder as a double-click on that row. Open is unavailable on file and directory link rows.
 
 ##### [SWFN-141] Open a Size explorer folder in Windows Explorer
 
@@ -531,11 +538,15 @@ If the user selects Open in Explorer from an ordinary folder or parent row conte
 
 ##### [SWFN-143] Keep a tray menu during icon registration
 
-If Windows does not register any selected drive icon, the application must keep a tray icon that gives access to its context menu until at least one drive icon registers.
+If Windows does not register any selected drive icon, the application must keep a tray icon that gives access to its context menu until at least one drive icon registers. This fallback is the no-selection icon with the tooltip `Setting up drive icons...`.
 
-##### [SWFN-144] Tooltip while the first space read is pending
+This also applies when the selection changes. If neither a selected drive icon nor the no-selection icon registers, keep one previously registered drive icon until another icon registers.
+
+##### [SWFN-144] Icon and tooltip while the first space read is pending
 
 Before the first space read completes for a selected drive, its tray icon tooltip must show `Reading drive space...`.
+
+The icon must show a gray hollow frame, distinct from the unavailable badge (SWFN-92).
 
 ##### [SWFN-145] Poll each drive independently
 

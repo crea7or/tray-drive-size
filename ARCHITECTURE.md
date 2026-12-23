@@ -18,8 +18,8 @@ flowchart LR
 - The INI file beside the executable saves the selected drive letters, hexadecimal RGB colors, polling interval, automatic start setting, and letter visibility. The Windows Run entry registers automatic start for one executable. A different copy preserves that entry.
 - Drive discovery is separate from periodic polling. Each selected drive has an independent worker. The scheduler skips a drive's interval if its previous read is still pending. Generation checks discard results from an earlier selection or schedule. The legacy quota query caches successful results for up to 30 seconds for an identifiable volume and reported capacity.
 - The renderer produces 15 fill levels, from zero to 14 filled rows in the 16-pixel reference icon. A cache separates icon sets by drive letter, dimensions, colors, and the letter display setting. Unavailable readings use a separate image.
-- The tray keeps a fallback menu if it cannot register any selected drive icon. Pending first reads have a distinct tooltip. The window restores registrations on `TaskbarCreated`, and Exit removes them before stopping the app.
-- The PowerShell and Visual Studio build paths target Win32 and link the supplied `libs/msvcrt.lib`. About shows the version header and the checkout's full Git commit, with a modified marker for uncommitted changes.
+- The tray keeps a fallback menu if it cannot register any selected drive icon; if the no-selection icon also fails, one earlier drive icon stays until another registers. Pending first reads have a distinct hollow-frame icon and tooltip. A repeated Enter notification for the same icon is ignored within the double-click time. The window restores registrations on `TaskbarCreated`, and Exit removes them before stopping the app.
+- The PowerShell and Visual Studio build paths target Win32 and link the supplied `libs/msvcrt.lib`. About shows the version header and the checkout's full Git commit, with a modified marker for uncommitted changes. A source folder that is not a Git checkout builds with an unknown commit.
 
 ## Application components
 
@@ -41,12 +41,6 @@ Requirement IDs: SWFN-16, SWFN-18, SWFN-20, SWFN-21, SWFN-23, SWFN-24, SWFN-81, 
 
 These requirements specify the Windows platform, the build, and the permitted application dependencies.
 
-**Open decisions**
-
-- Specify the maximum release executable size in bytes. Identify the build configuration and the files to measure.
-- Specify the maximum times for application startup and tray icon updates. Specify the test computer, Windows version, drive count, and workload.
-- Specify the supported Windows releases after Windows 7.
-
 Requirement IDs: SWFN-26, SWFN-28, SWFN-30, SWFN-31, SWFN-33, SWFN-133, SWFN-134, SWFN-148.
 
 ### Application options (SWFN-6)
@@ -61,13 +55,6 @@ The application core reads drive space from Windows. It uses the Options setting
 
 Space data is valid only if Windows gives successful read results. Total capacity must be greater than zero. Total free bytes must be from zero to total capacity.
 
-**Open decisions**
-
-- Specify the permitted difference between scheduled and actual poll times. Specify the test workload.
-- Decide if a future revision must support drives without a drive letter.
-
-The fill levels, the rule for ties, and the indication for unavailable data are draft decisions.
-
 Requirement IDs: SWFN-55, SWFN-56, SWFN-57, SWFN-58, SWFN-60, SWFN-61, SWFN-62, SWFN-64, SWFN-66, SWFN-67, SWFN-69, SWFN-70, SWFN-71, SWFN-72, SWFN-73, SWFN-75, SWFN-76, SWFN-78, SWFN-79, SWFN-86, SWFN-87, SWFN-88, SWFN-89, SWFN-90, SWFN-92, SWFN-93, SWFN-108, SWFN-109, SWFN-115, SWFN-116, SWFN-117, SWFN-118, SWFN-121, SWFN-122, SWFN-123, SWFN-124, SWFN-125, SWFN-126, SWFN-127, SWFN-128, SWFN-129, SWFN-130, SWFN-132, SWFN-136, SWFN-137, SWFN-138, SWFN-139, SWFN-140, SWFN-141, SWFN-143, SWFN-144, SWFN-145, SWFN-146.
 
 ## Drive tooltip implementation
@@ -78,7 +65,7 @@ Requirements: SWFN-115, SWFN-116, SWFN-117, SWFN-118.
 
 ## Size explorer implementation
 
-The drive menu opens a native Name and Size list at the selected drive root. The Name and Size list shows grid lines. Double-click a folder to open it or double-click `...` to open its parent. The window keeps up to 16 folder listings in memory. It shows cached data immediately on revisit, then a worker thread refreshes the current folder. When no cached result exists, the worker enumerates names and file sizes before calculating recursive folder totals. The scan skips directory links and marks incomplete totals. The window discards obsolete scan results after navigation.
+The drive menu opens a native Name and Size list at the selected drive root. The Name and Size list shows grid lines. Double-click a folder to open it or double-click `...` to open its parent. The window keeps up to 16 folder listings in memory. It shows cached data immediately on revisit, then a worker thread refreshes the current folder. When no cached result exists, the worker enumerates names and file sizes before calculating recursive folder totals. The scan skips directory links (junctions, mount points, and symbolic links; cloud placeholder folders are scanned) and marks incomplete totals, including paths beyond `MAX_PATH`. The window discards obsolete scan results after navigation and cancels the scan when it is closed. A redraw of the same folder keeps the selected entry and scroll position.
 
 Requirements: SWFN-119 through SWFN-130 and SWFN-132. Verification: SWFN-131.
 
