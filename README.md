@@ -20,7 +20,14 @@ From the project folder, run:
 .\build.ps1 -Test
 ```
 
-The build uses Git, Visual Studio C++ Build Tools with x86 support, and the Windows SDK. It creates `build\TrayDriveSize.exe`, a native x86 Windows executable with a Windows 7 subsystem target. The linker uses the supplied `libs\msvcrt.lib`. The About window displays the build version and the commit ID of the exact source snapshot in `build\provenance`.
+Build via powershell:
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+The build uses Git, Visual Studio C++ Build Tools with x86 support, and the Windows SDK. It creates `build\TrayDriveSize.exe`, a native x86 Windows executable with a Windows 7 subsystem target. The linker uses the supplied `libs\msvcrt.lib`. About shows the build version and Git checkout commit, with `(modified)` if the checkout had uncommitted changes.
+
+Run the app from a writable folder so it can save its INI file. The INI stores drive letters such as `Drives=C,E` and colors as `#RRGGBB`. Older numeric values still load.
 
 The automated checks exercise fill boundaries, 64-bit space calculations, a live drive read, interval input, icon rendering and caching, hidden startup, and settings with an isolated sign-in registry subtree. The instrumented suite also checks dialog positions, including simulated display changes. The Edireq manual test definitions cover Explorer restart, Windows sign-in, and operation on Windows 7 x86.
 

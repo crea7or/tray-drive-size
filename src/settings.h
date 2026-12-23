@@ -13,6 +13,7 @@ typedef struct {
 } Settings;
 
 BOOL SettingsPath(WCHAR path[MAX_PATH]);
+void FormatOptionColor(WCHAR text[8], COLORREF color);
 BOOL ReadWindowPosition(const WCHAR *name, POINT *point);
 BOOL WriteWindowPosition(const WCHAR *name, POINT point);
 void LoadSettings(Settings *settings);

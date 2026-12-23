@@ -20,9 +20,11 @@ The About window shows build information and a copyright notice. It has a link t
 
 The About window must show the application version from the version header for the build.
 
-##### [SWFN-11] Commit ID in the About window
+##### [SWFN-11] Repository commit in the About window
 
-The About window must show the source commit ID for the running build.
+The About window must show the full Git commit ID of the source checkout used for the build.
+
+If the checkout has uncommitted changes, the build must append `(modified)` to the commit ID.
 
 ##### [SWFN-12] Copyright notice in the About window
 
@@ -46,6 +48,10 @@ If the About window would extend outside the display work area at its saved posi
 
 This rule also applies if the display changes while the window is open. If the full window does not fit, keep its title bar visible.
 
+##### [SWFN-152] Initial About window position
+
+If there is no saved About position, the application must open About at the center of the display work area.
+
 #### [SWFN-8] Application context menu
 
 The context menu gives access to the Options window (SWFN-6), the About window (SWFN-9), and the Exit command. Open in Explorer is the default command for a drive icon. The Size explorer command opens the folder-size window for a selected drive.
@@ -58,13 +64,13 @@ The application must have no visible main window.
 
 If the user right-clicks an application tray icon, the application must show its context menu.
 
-##### [SWFN-20] Access to the Options window
+##### [SWFN-20] Open Options from the tray context menu
 
-The application must open the Options window only if the user selects the Options command from the tray context menu.
+If the user selects Options from the tray context menu, the application must open the Options window. This is the only command that opens Options.
 
-##### [SWFN-21] Access to the About window
+##### [SWFN-21] Open About from the tray context menu
 
-The application must open the About window only if the user selects the About command from the tray context menu.
+If the user selects About from the tray context menu, the application must open the About window. This is the only command that opens About.
 
 ##### [SWFN-23] Exit command
 
@@ -92,11 +98,15 @@ The Open in Explorer command must be unavailable on the icon for the state with 
 
 ##### [SWFN-119] Size explorer command
 
-The context menu for a drive icon must have a Size explorer command.
+The context menu for a drive icon must have an enabled Size explorer command. The command must be unavailable on the no-selection icon.
 
 ##### [SWFN-120] Open Size explorer at the drive root
 
 If the user selects Size explorer, the application must open the Size explorer window at the root of that drive.
+
+##### [SWFN-147] Open a drive from the keyboard
+
+If the user activates a selected drive icon with Enter, the application must run Open in Explorer for that drive.
 
 #### [SWFN-7] Application platform and build
 
@@ -135,6 +145,10 @@ Each application window must use the application icon from its resources.
 ##### [SWFN-134] Windows system font for window text
 
 Each application window must use the Windows message font for its control text.
+
+##### [SWFN-148] One running instance per Windows session
+
+If Tray Drive Size is already running in the Windows session, a second launch must stop without creating tray icons.
 
 #### [SWFN-6] Application options
 
@@ -200,11 +214,11 @@ If there are no saved settings, the automatic start checkbox must have a check m
 
 ##### [SWFN-50] Start at sign-in when enabled
 
-If automatic start is on, the application must start automatically at the user's next Windows sign-in.
+After the first manual start, the application must register the current executable to start at Windows sign-in if automatic start is on and no Tray Drive Size Run entry exists.
 
 ##### [SWFN-51] Automatic start off
 
-If automatic start is off, the application must stay stopped at the user's next Windows sign-in.
+If the user saves Options with automatic start off, the application must remove the Windows sign-in entry for that executable if it exists.
 
 ##### [SWFN-53] Restore the drive selection
 
@@ -248,7 +262,7 @@ If the application starts again, the Options window must show the saved drive le
 
 ##### [SWFN-98] INI file for Options settings
 
-The application must save its Options settings to an INI file in the directory that contains its executable.
+The application must save its Options settings to an INI file in the writable directory that contains its executable.
 
 ##### [SWFN-101] Save the Options window position
 
@@ -268,7 +282,23 @@ This rule also applies if the display changes while the window is open. If the f
 
 The application must save the drive selection as uppercase drive letters in the INI file.
 
-Use a comma between letters. For example, use `Drives=C,E` for drives C and E. Use an empty value if no drives are selected.
+Separate letters with commas. Use an empty value if no drives are selected. When the application reads the value, it must accept lowercase letters and spaces or tabs adjacent to the separators. It must also accept the previous decimal drive mask.
+
+##### [SWFN-149] Preserve sign-in registration for another copy
+
+The application must leave the Windows sign-in entry unchanged if it points to a different copy of Tray Drive Size.
+
+##### [SWFN-150] Message if Options cannot be saved
+
+If the application cannot save Options, it must show a message that identifies the writable application folder as a requirement.
+
+##### [SWFN-151] Initial Options window position
+
+If there is no saved Options position, the application must open Options at the center of the display work area.
+
+##### [SWFN-153] RGB color values in the INI file
+
+The application must save each color setting in the INI file as a hexadecimal RGB value in `#RRGGBB` format. It must also read the previous decimal color values.
 
 #### [SWFN-5] Application core
 
@@ -289,11 +319,9 @@ The fill levels, the rule for ties, and the indication for unavailable data are 
 - Windows notification area
 - Taskbar creation notification
 
-##### [SWFN-55] Poll selected drives at the set interval
+##### [SWFN-55] Schedule drive polling at the set interval
 
-For each selected drive, the application must schedule one space read per polling interval in Options.
-
-This schedule applies after the initial space read. The time between scheduled reads is the polling interval.
+The application must schedule the first space read when polling starts for a selected drive. It must schedule subsequent read opportunities at the interval in Options.
 
 ##### [SWFN-56] Exclude drives from periodic polling
 
@@ -347,7 +375,7 @@ The generated drive icons must have the Windows small-icon width and height for 
 
 ##### [SWFN-71] Drive letter over the rectangular indicator
 
-If the saved drive letter setting is on, the application must show the drive letter over its rectangular indicator.
+If the saved drive letter setting is on and the drive has valid space data, the application must show the drive letter over its rectangular indicator.
 
 ##### [SWFN-72] Inverted outline on the drive letter
 
@@ -371,7 +399,7 @@ The application must use a cached drive icon if the drive letter, fill level, ic
 
 ##### [SWFN-78] Unavailable drive space indicator
 
-If a selected drive has no valid space data, the application must show `Drive space unavailable` in the tooltip for its tray icon.
+If a completed space read for a selected drive fails or returns invalid data, its tray icon tooltip must show `Drive space unavailable`.
 
 ##### [SWFN-79] Restore the rectangular indicator
 
@@ -397,9 +425,9 @@ The application must use the used space color in Options for the filled area of 
 
 If the saved drive letter setting is on, the tray icon for unavailable space data must show its drive letter.
 
-##### [SWFN-92] No fill indicator for unavailable space data
+##### [SWFN-92] Badge for unavailable drive space
 
-If a selected drive has no valid space data, its tray icon must show no rectangular fill indicator.
+If a completed read gives no valid space data, the drive icon must show a gray badge without a fill level.
 
 ##### [SWFN-93] Clear the unavailable message after recovery
 
@@ -417,11 +445,11 @@ The used space area must fill the rectangle from the bottom up.
 
 ##### [SWFN-115] Free space in the drive tooltip
 
-If a drive has valid space data, its tray tooltip must show the free space percentage and amount. The tooltip must omit the drive letter.
+If a drive has valid space data, its tray tooltip must show the free space percentage and amount on the first line. The tooltip must omit the drive letter.
 
 ##### [SWFN-116] Used space in the drive tooltip
 
-If a drive has valid space data, its tray tooltip must show the used space percentage and amount. Show the used space on a separate line below the free space.
+If a drive has valid space data, its tray tooltip must show the used space percentage and amount on the second line.
 
 ##### [SWFN-117] Whole percentages in the drive tooltip
 
@@ -437,39 +465,39 @@ The Size explorer window must list the immediate folders and files in the curren
 
 ##### [SWFN-122] File sizes in Size explorer
 
-The Size explorer window must show the size in bytes of each file.
+The Size explorer window must show each file's data length in the units specified for Size explorer.
 
 ##### [SWFN-123] Folder sizes in Size explorer
 
-The Size explorer window must show the total size of the files in each folder and its subfolders. Do not follow directory links.
+The Size explorer window must show the sum of the data lengths of the files in each folder and its subfolders. Omit directory links from this calculation.
 
 ##### [SWFN-124] Whole size units in Size explorer
 
 The Size explorer must show sizes in whole B, KB, MB, GB, or TB with the same unit thresholds as the drive tooltip.
 
-##### [SWFN-125] Open a folder in Size explorer
+##### [SWFN-125] Open a folder in Size explorer on double-click
 
-If the user selects a folder in Size explorer, the window must show the contents of that folder.
+If the user double-clicks an ordinary folder row, Size explorer must open that folder. A single click on the row selects it.
 
-##### [SWFN-126] Open a folder in Size explorer on double-click
+##### [SWFN-126] Open the parent folder in Size explorer
 
-If the user double-clicks a folder in Size explorer, the window must show the contents of that folder. A single click must only select the row.
+If the current folder is below the drive root, Size explorer must show an entry labeled `...`. A double-click on that entry must open the parent folder. The entry is absent at the drive root.
 
-##### [SWFN-127] Open the parent folder in Size explorer
+##### [SWFN-127] Show cached sizes in Size explorer
 
-If the current folder is below the drive root, Size explorer must show an entry labeled `...`. A double-click on that entry must open the parent folder.
+If cached results exist for a folder, Size explorer must show them when the user revisits the folder, before the background read finishes.
 
 ##### [SWFN-128] Refresh sizes in the background
 
-Size explorer must read current sizes in the background when the user opens a folder.
+When the user opens or revisits a folder, Size explorer must read its current sizes in the background.
 
 ##### [SWFN-129] Apply current results in Size explorer
 
-When a background read supplies new results for the current folder, Size explorer must update the displayed list.
+When a successful background read supplies results for the folder still open in Size explorer, Size explorer must show those results in the list.
 
 ##### [SWFN-130] Indicate incomplete size data
 
-If a read cannot determine a folder's full size, Size explorer must indicate that the size is incomplete.
+If a read cannot determine a folder's full size, Size explorer must mark its displayed size as incomplete. An omitted directory link is identified as a link.
 
 ##### [SWFN-132] Grid lines in Size explorer
 
@@ -478,5 +506,43 @@ The Size explorer list must show horizontal and vertical grid lines between cell
 ##### [SWFN-136] Fit Size explorer columns to the window
 
 The Size explorer list must fit all columns within the window width without a horizontal scrollbar. The list must permit vertical scrolling if its rows do not fit in the window.
+
+##### [SWFN-137] Sort Size explorer by a column
+
+Size explorer must sort by name when the user clicks Name and by byte count when the user clicks Size.
+
+Initially, names are in ascending order. On a change to Name, use ascending order. On a change to Size, use descending order. Entries without a complete size stay below entries with a complete size.
+
+##### [SWFN-138] Reverse the Size explorer sort order
+
+If the user clicks the active sort column again, Size explorer must reverse the order of its sortable values. Keep the parent row and incomplete-size entries in their specified positions.
+
+##### [SWFN-139] Keep the parent entry at the top
+
+When Size explorer sorts the list, the parent entry labeled `...` must stay at the top.
+
+##### [SWFN-140] Open folders from the Size explorer context menu
+
+If the user selects Open from an ordinary folder or parent row context menu, Size explorer must open the same folder as a double-click on that row.
+
+##### [SWFN-141] Open a Size explorer folder in Windows Explorer
+
+If the user selects Open in Explorer from an ordinary folder or parent row context menu, the application must open the folder for that row in Windows Explorer. Open in Explorer is unavailable on file and directory link rows.
+
+##### [SWFN-143] Keep a tray menu during icon registration
+
+If Windows does not register any selected drive icon, the application must keep a tray icon that gives access to its context menu until at least one drive icon registers.
+
+##### [SWFN-144] Tooltip while the first space read is pending
+
+Before the first space read completes for a selected drive, its tray icon tooltip must show `Reading drive space...`.
+
+##### [SWFN-145] Poll each drive independently
+
+A pending space read on one drive must not delay reads on another selected drive. If a read is still pending when its next interval occurs, skip that drive's interval.
+
+##### [SWFN-146] Reuse Windows quota state for a short time
+
+If Windows does not return quota-independent capacity directly, the application must reuse a successful quota state check for up to 30 seconds for the same identifiable volume and reported capacity.
 
 Created with [Edireq](https://edireq.com).

@@ -18,7 +18,9 @@ static LONG scheduledFirst;
 static COLORREF pickerColor;
 static UINT menuChoice, menuCalls, badMenu;
 static UINT defaultMenuItem, exploreMenuState, exploreCalls;
-static WCHAR exploredDrive[4];
+static WCHAR exploredDrive[MAX_PATH];
+static UINT rowMenuState;
+static BOOL rowMenuLabels;
 static DWORD shellCalls, deleteCalls;
 static BOOL shellIcons[ICON_LIMIT];
 static HICON shellImages[ICON_LIMIT];
@@ -26,7 +28,14 @@ static WCHAR shellTips[ICON_LIMIT][128];
 static WCHAR requestedUrl[128];
 static UINT invalidMessages;
 static BOOL alertWasVisible;
+static WCHAR lastAlert[128];
+static HANDLE slowDriveGate;
+static BOOL blockDriveRegistration;
 static RECT testWorkArea;
+static BOOL useQuotaFixture;
+static WCHAR quotaVolume = L'A';
+static ULONGLONG quotaClock;
+static unsigned quotaQueries;
 
 static BOOL WINAPI ReadFree(LPCWSTR root, PULARGE_INTEGER callerFree, PULARGE_INTEGER callerTotal,
                             PULARGE_INTEGER freeBytes)
@@ -34,6 +43,8 @@ static BOOL WINAPI ReadFree(LPCWSTR root, PULARGE_INTEGER callerFree, PULARGE_IN
     unsigned drive = root[0] - L'A';
     Volume *v = &volumes[drive];
     InterlockedIncrement(&queryCount[drive]);
+    if (drive == C_DRIVE && slowDriveGate)
+        WaitForSingleObject(slowDriveGate, 10000);
     if (!v->valid)
         return FALSE;
     if (callerFree)
@@ -48,6 +59,8 @@ static BOOL WINAPI ReadFree(LPCWSTR root, PULARGE_INTEGER callerFree, PULARGE_IN
 static HRESULT WINAPI ReadCapacity(LPCWSTR root, DISK_SPACE_INFORMATION *result)
 {
     Volume *v = &volumes[root[0] - L'A'];
+    if (useQuotaFixture && root[0] == L'F')
+        return E_NOTIMPL;
     ZeroMemory(result, sizeof(*result));
     result->ActualTotalAllocationUnits = v->total;
     result->CallerTotalAllocationUnits = v->callerTotal;
@@ -68,19 +81,90 @@ static DWORD WINAPI ListVolumes(void)
     return mounted;
 }
 
+static BOOL WINAPI QuotaVolumeInfo(LPCWSTR root, LPWSTR name, DWORD nameSize,
+                                  LPDWORD serial, LPDWORD maxComponent, LPDWORD flags,
+                                  LPWSTR fs, DWORD fsSize)
+{
+    if (useQuotaFixture && root[0] == L'F') {
+        *flags = FILE_VOLUME_QUOTAS;
+        return TRUE;
+    }
+    return GetVolumeInformationW(root, name, nameSize, serial, maxComponent, flags, fs, fsSize);
+}
+
+static BOOL WINAPI QuotaMountName(LPCWSTR root, LPWSTR name, DWORD size)
+{
+    if (useQuotaFixture && root[0] == L'F' && size >= 2) {
+        name[0] = quotaVolume;
+        name[1] = 0;
+        return TRUE;
+    }
+    return GetVolumeNameForVolumeMountPointW(root, name, size);
+}
+
+static ULONGLONG WINAPI QuotaClock(void)
+{
+    return useQuotaFixture ? quotaClock : GetTickCount64();
+}
+
+static HRESULT WINAPI QuotaCreate(REFCLSID classId, LPUNKNOWN outer, DWORD context,
+                                  REFIID interfaceId, LPVOID *result);
+
 #define GetDiskFreeSpaceExW ReadFree
 #define GetProcAddress ResolveCapacity
 #define GetLogicalDrives ListVolumes
+#define GetVolumeInformationW QuotaVolumeInfo
+#define GetVolumeNameForVolumeMountPointW QuotaMountName
+#define GetTickCount64 QuotaClock
+#define CoCreateInstance QuotaCreate
 #include "../src/drive.c"
 #undef GetDiskFreeSpaceExW
 #undef GetProcAddress
 #undef GetLogicalDrives
+#undef GetVolumeInformationW
+#undef GetVolumeNameForVolumeMountPointW
+#undef GetTickCount64
+#undef CoCreateInstance
+
+static ULONG STDMETHODCALLTYPE ReleaseQuota(IConnectionPointContainer *control)
+{
+    (void)control;
+    return 0;
+}
+
+static HRESULT STDMETHODCALLTYPE InitializeQuota(DiskQuota *control, LPCWSTR root, BOOL write)
+{
+    (void)control; (void)root; (void)write;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE GetQuota(DiskQuota *control, DWORD *state)
+{
+    (void)control;
+    ++quotaQueries;
+    *state = DISKQUOTA_STATE_DISABLED;
+    return S_OK;
+}
+
+static HRESULT WINAPI QuotaCreate(REFCLSID classId, LPUNKNOWN outer, DWORD context,
+                                  REFIID interfaceId, LPVOID *result)
+{
+    static const DiskQuotaVtable vtable = {{0, 0, ReleaseQuota, 0, 0}, InitializeQuota, NULL, GetQuota};
+    static DiskQuota fixture = {&vtable};
+    if (useQuotaFixture) {
+        *result = &fixture;
+        return S_OK;
+    }
+    return CoCreateInstance(classId, outer, context, interfaceId, result);
+}
 
 static BOOL WINAPI NotifyShell(DWORD message, PNOTIFYICONDATAW data)
 {
     unsigned id = data->uID;
     ++shellCalls;
     if (!id || id >= ICON_LIMIT)
+        return FALSE;
+    if (blockDriveRegistration && id <= DRIVE_COUNT && message == NIM_ADD)
         return FALSE;
     if (message == NIM_DELETE) {
         if (!shellIcons[id])
@@ -102,6 +186,14 @@ static BOOL WINAPI NotifyShell(DWORD message, PNOTIFYICONDATAW data)
 static BOOL WINAPI TrackMenu(HMENU menu, UINT flags, int x, int y, int reserved, HWND owner, const RECT *rect)
 {
     (void)flags; (void)x; (void)y; (void)reserved; (void)owner; (void)rect;
+    if (GetMenuItemCount(menu) == 2) {
+        WCHAR first[24], second[24];
+        GetMenuStringW(menu, 0, first, ARRAYSIZE(first), MF_BYPOSITION);
+        GetMenuStringW(menu, 1, second, ARRAYSIZE(second), MF_BYPOSITION);
+        rowMenuLabels = !lstrcmpW(first, L"&Open") && !lstrcmpW(second, L"Open in &Explorer");
+        rowMenuState = GetMenuState(menu, 1, MF_BYPOSITION);
+        return (BOOL)menuChoice;
+    }
     ++menuCalls;
     defaultMenuItem = GetMenuDefaultItem(menu, FALSE, 0);
     exploreMenuState = GetMenuState(menu, 4, MF_BYCOMMAND);
@@ -132,9 +224,10 @@ static HINSTANCE WINAPI OpenUrl(HWND window, LPCWSTR verb, LPCWSTR url, LPCWSTR 
 
 static int WINAPI Alert(HWND owner, LPCWSTR text, LPCWSTR title, UINT flags)
 {
-    (void)text; (void)title; (void)flags;
+    (void)title; (void)flags;
     ++invalidMessages;
     alertWasVisible = IsWindowVisible(owner);
+    lstrcpynW(lastAlert, text, ARRAYSIZE(lastAlert));
     return IDOK;
 }
 
@@ -180,7 +273,24 @@ static BOOL WINAPI MonitorInfo(HMONITOR monitor, LPMONITORINFO info)
 #undef CancelWaitableTimer
 #undef SetWaitableTimer
 #undef GetMonitorInfoW
+static WCHAR deniedSearch[MAX_PATH];
+
+static HANDLE WINAPI FindFixtureEntries(LPCWSTR pattern, LPWIN32_FIND_DATAW data)
+{
+    if (deniedSearch[0] && !lstrcmpW(pattern, deniedSearch)) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return INVALID_HANDLE_VALUE;
+    }
+    return FindFirstFileW(pattern, data);
+}
+
+#define TrackPopupMenu TrackMenu
+#define ShellExecuteW OpenUrl
+#define FindFirstFileW FindFixtureEntries
 #include "../src/size_explorer.c"
+#undef TrackPopupMenu
+#undef ShellExecuteW
+#undef FindFirstFileW
 
 #define REQUIRE(condition) do { if (!(condition)) { puts("FAIL: " #condition); return FALSE; } } while (0)
 #define STEP(id, text) puts(id " " text)
@@ -198,9 +308,15 @@ static BOOL WaitForCount(unsigned drive, LONG count)
 {
     unsigned attempt;
     for (attempt = 0; attempt < 300; ++attempt) {
+        BOOL done;
         Pump();
-        if (InterlockedCompareExchange(&queryCount[drive], 0, 0) >= count)
+        EnterCriticalSection(&polling.lock);
+        done = queryCount[drive] >= count && !polling.workers[drive].busy;
+        LeaveCriticalSection(&polling.lock);
+        if (done) {
+            Pump();
             return TRUE;
+        }
         Sleep(5);
     }
     return FALSE;
@@ -211,7 +327,8 @@ static BOOL WaitForLevel(unsigned drive, unsigned level, BOOL valid)
     unsigned attempt;
     for (attempt = 0; attempt < 300; ++attempt) {
         Pump();
-        if (readings[drive].valid == valid && (!valid || readings[drive].space.level == level))
+        if (readings[drive].completed && readings[drive].valid == valid &&
+            (!valid || readings[drive].space.level == level))
             return TRUE;
         Sleep(5);
     }
@@ -306,6 +423,19 @@ static BOOL HasAppStyle(HWND win, HWND control)
     return TRUE;
 }
 
+static BOOL OpensCentered(HWND win)
+{
+    RECT rect;
+    MONITORINFO monitor = {sizeof(monitor)};
+    LONG dx, dy;
+    if (!GetWindowRect(win, &rect) ||
+        !GetMonitorInfoW(MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST), &monitor))
+        return FALSE;
+    dx = rect.left + rect.right - monitor.rcWork.left - monitor.rcWork.right;
+    dy = rect.top + rect.bottom - monitor.rcWork.top - monitor.rcWork.bottom;
+    return dx >= -2 && dx <= 2 && dy >= -2 && dy <= 2;
+}
+
 static BOOL TestUi(void)
 {
     unsigned icon;
@@ -327,6 +457,7 @@ static BOOL TestUi(void)
     REQUIRE(!exploreCalls);
     Menu(TRAY_EMPTY, MENU_ABOUT);
     REQUIRE(aboutWindow && !optionsWindow && IsWindowVisible(aboutWindow));
+    REQUIRE(OpensCentered(aboutWindow));
     REQUIRE(HasAppStyle(aboutWindow, GetDlgItem(aboutWindow, IDC_BUILD_VERSION)));
     REQUIRE(TextEquals(GetDlgItem(aboutWindow, IDC_BUILD_VERSION), L"Version " TDS_VERSION));
     REQUIRE(TextEquals(GetDlgItem(aboutWindow, IDC_BUILD_COMMIT), L"Commit " TDS_SOURCE_COMMIT));
@@ -345,6 +476,7 @@ static BOOL TestUi(void)
     REQUIRE(!aboutWindow && !IsWindowVisible(mainWindow));
 
     REQUIRE(OpenOptions() && !aboutWindow);
+    REQUIRE(OpensCentered(optionsWindow));
     REQUIRE(HasAppStyle(optionsWindow, GetDlgItem(optionsWindow, IDC_INTERVAL)));
     list = GetDlgItem(optionsWindow, IDC_DRIVE_LIST);
     count = ListView_GetItemCount(list);
@@ -422,6 +554,8 @@ static BOOL TestUi(void)
         SendMessageW(mainWindow, WM_TRAY, icon, WM_LBUTTONDBLCLK);
         version4[icon] = TRUE;
         REQUIRE(exploreCalls == opened + 3 && !lstrcmpW(exploredDrive, root));
+        SendMessageW(mainWindow, WM_TRAY, 0, MAKELPARAM(NIN_KEYSELECT, icon));
+        REQUIRE(exploreCalls == opened + 4 && !lstrcmpW(exploredDrive, root));
         Menu(icon, MENU_OPTIONS);
         REQUIRE(optionsWindow && !aboutWindow);
         Command(optionsWindow, IDCANCEL);
@@ -438,6 +572,83 @@ static BOOL TestUi(void)
     REQUIRE(SaveMask(0));
     REQUIRE(IconMask() == (1u << TRAY_EMPTY));
     STEP("SWFN-63", "PARTIAL Shell_NotifyIcon trace shows correct icon sets, resource and tooltip; Explorer display was not tested.");
+    return TRUE;
+}
+
+static BOOL ExpectDriveTooltip(ULONGLONG capacity, ULONGLONG freeBytes, LPCWSTR expected)
+{
+    LONG otherReads = InterlockedCompareExchange(&queryCount[D_DRIVE], 0, 0);
+    LONG driveReads = InterlockedCompareExchange(&queryCount[C_DRIVE], 0, 0);
+    Supply(C_DRIVE, capacity, freeBytes);
+    SetEvent(polling.timer);
+    REQUIRE(WaitForCount(C_DRIVE, driveReads + 1) && WaitForCount(D_DRIVE, otherReads + 1));
+    Pump();
+    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], expected));
+    return TRUE;
+}
+
+static BOOL TestDriveTooltips(void)
+{
+    static const struct {
+        ULONGLONG bytes;
+        LPCWSTR amount;
+    } samples[] = {
+        {999, L"999 B"}, {1000, L"1 KB"}, {1001, L"1 KB"},
+        {999999, L"999 KB"}, {1000000, L"1 MB"}, {1000001, L"1 MB"},
+        {999999999, L"999 MB"}, {1000000000, L"1 GB"}, {1000000001, L"1 GB"},
+        {999999999999ull, L"999 GB"}, {1000000000000ull, L"1 TB"}, {1000000000001ull, L"1 TB"}
+    };
+    WCHAR expected[DRIVE_TOOLTIP_LENGTH];
+    HICON before;
+    unsigned i;
+
+    REQUIRE(ExpectDriveTooltip(1999, 1000, L"Free 50% (1 KB)\nUsed 50% (999 B)"));
+    REQUIRE(ExpectDriveTooltip(200, 199, L"Free 99% (199 B)\nUsed 1% (1 B)"));
+    REQUIRE(ExpectDriveTooltip(200, 200, L"Free 100% (200 B)\nUsed 0% (0 B)"));
+    for (i = 0; i < ARRAYSIZE(samples); ++i) {
+        wsprintfW(expected, L"Free 50%% (%s)\nUsed 50%% (%s)", samples[i].amount, samples[i].amount);
+        REQUIRE(ExpectDriveTooltip(2 * samples[i].bytes, samples[i].bytes, expected));
+    }
+    REQUIRE(ExpectDriveTooltip(2000, 1000, L"Free 50% (1 KB)\nUsed 50% (1 KB)"));
+    before = shellImages[C_DRIVE + 1];
+    REQUIRE(ExpectDriveTooltip(4000, 2000, L"Free 50% (2 KB)\nUsed 50% (2 KB)"));
+    REQUIRE(shellImages[C_DRIVE + 1] == before);
+    STEP("SWFN-142", "PASS exact two-line tooltip, half-up rounding, zero used space, all four unit boundaries and refresh without an icon change.");
+    return TRUE;
+}
+
+static BOOL TestSlowDrive(void)
+{
+    Settings original = settings;
+    Settings next = settings;
+    LONG c = queryCount[C_DRIVE], d = queryCount[D_DRIVE];
+    BOOL fallback, pending, independent, failed;
+
+    slowDriveGate = CreateEventW(NULL, TRUE, FALSE, NULL);
+    REQUIRE(slowDriveGate != NULL);
+    volumes[C_DRIVE].valid = FALSE;
+    next.drives = (1u << C_DRIVE) | (1u << D_DRIVE);
+    blockDriveRegistration = TRUE;
+    ApplySettings(&next);
+    fallback = IconMask() == (1u << TRAY_EMPTY) &&
+        !lstrcmpW(shellTips[TRAY_EMPTY], L"Setting up drive icons...");
+    blockDriveRegistration = FALSE;
+    SyncTray();
+    pending = !lstrcmpW(shellTips[C_DRIVE + 1], L"Reading drive space...") &&
+        !(IconMask() & (1u << TRAY_EMPTY));
+    independent = WaitForCount(D_DRIVE, d + 1);
+    SetEvent(polling.timer);
+    independent = independent && WaitForCount(D_DRIVE, d + 2) &&
+        queryCount[C_DRIVE] == c + 1;
+    SetEvent(slowDriveGate);
+    failed = WaitForCount(C_DRIVE, c + 1) &&
+        !lstrcmpW(shellTips[C_DRIVE + 1], L"Drive space unavailable");
+    CloseHandle(slowDriveGate);
+    slowDriveGate = NULL;
+    Supply(C_DRIVE, 7000, 3000);
+    ApplySettings(&original);
+    REQUIRE(fallback && pending && independent && failed);
+    puts("PASS tray fallback, pending versus failed read, and continuing polls while another drive is blocked.");
     return TRUE;
 }
 
@@ -461,7 +672,7 @@ static BOOL TestDriveInputs(void)
         e = queryCount[E_DRIVE];
         InterlockedExchange(&scheduledPeriod, 0);
         ApplySettings(&next);
-        REQUIRE(WaitForCount(D_DRIVE, d + 1));
+        REQUIRE(WaitForCount(C_DRIVE, c + 1) && WaitForCount(D_DRIVE, d + 1));
         for (tick = 0; tick < 300 && !scheduledPeriod; ++tick)
             Sleep(5);
         REQUIRE(scheduledPeriod == (LONG)next.interval * 1000 && scheduledFirst == scheduledPeriod);
@@ -470,7 +681,8 @@ static BOOL TestDriveInputs(void)
             REQUIRE(queryCount[D_DRIVE] == d + (LONG)tick);
             REQUIRE(queryCount[E_DRIVE] == e);
             SetEvent(polling.timer);
-            REQUIRE(WaitForCount(D_DRIVE, d + 1 + (LONG)tick));
+            REQUIRE(WaitForCount(C_DRIVE, c + 1 + (LONG)tick) &&
+                    WaitForCount(D_DRIVE, d + 1 + (LONG)tick));
         }
         REQUIRE(queryCount[C_DRIVE] == c + 4 && queryCount[D_DRIVE] == d + 4 && queryCount[E_DRIVE] == e);
     }
@@ -497,16 +709,7 @@ static BOOL TestDriveInputs(void)
     REQUIRE(WaitForLevel(C_DRIVE, 11, TRUE) && before != shellImages[C_DRIVE + 1]);
     STEP("SWFN-68", "PASS all 15 levels reached the tray icon; the next poll changed the icon from 2 to 11 rows.");
 
-    Supply(C_DRIVE, 2000, 1000);
-    SetEvent(polling.timer);
-    REQUIRE(WaitForLevel(C_DRIVE, 7, TRUE));
-    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (1 KB)\nUsed 50% (1 KB)"));
-    Supply(C_DRIVE, 4000, 2000);
-    d = queryCount[D_DRIVE];
-    SetEvent(polling.timer);
-    REQUIRE(WaitForCount(D_DRIVE, d + 1));
-    Pump();
-    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (2 KB)\nUsed 50% (2 KB)"));
+    REQUIRE(TestDriveTooltips());
     validOther = shellImages[D_DRIVE + 1];
     for (index = 0; index < 3; ++index) {
         Supply(C_DRIVE, 7000, 7000);
@@ -529,6 +732,27 @@ static BOOL TestDriveInputs(void)
     REQUIRE(WaitForLevel(C_DRIVE, 11, TRUE));
     REQUIRE(lstrcmpW(shellTips[C_DRIVE + 1], L"Drive space unavailable") != 0);
     STEP("SWFN-80", "PASS failed/zero/out-of-range reads select the unavailable glyph and tooltip, D is unaffected, next valid read restores chart and tooltip.");
+    return TRUE;
+}
+
+static BOOL TestQuotaCache(void)
+{
+    SpaceReading reading;
+    Volume original = volumes[F_DRIVE];
+    useQuotaFixture = TRUE;
+    Supply(F_DRIVE, 8000, 2000);
+    REQUIRE(ReadDriveSpace(F_DRIVE, &reading) && quotaQueries == 1 && reading.percent == 75);
+    quotaClock = 29999;
+    REQUIRE(ReadDriveSpace(F_DRIVE, &reading) && quotaQueries == 1);
+    quotaClock = 30000;
+    REQUIRE(ReadDriveSpace(F_DRIVE, &reading) && quotaQueries == 2);
+    quotaVolume = L'B';
+    REQUIRE(ReadDriveSpace(F_DRIVE, &reading) && quotaQueries == 3);
+    Supply(F_DRIVE, 4000, 2000);
+    REQUIRE(ReadDriveSpace(F_DRIVE, &reading) && quotaQueries == 4 && reading.percent == 50);
+    useQuotaFixture = FALSE;
+    volumes[F_DRIVE] = original;
+    STEP("SWFN-59", "PASS simulated legacy quota cache reuse, expiration, and invalidation on volume or capacity change.");
     return TRUE;
 }
 
@@ -654,11 +878,27 @@ static BOOL TestNewOptions(void)
     SetDlgItemInt(optionsWindow, IDC_INTERVAL, 30, FALSE);
     CheckDlgButton(optionsWindow, IDC_AUTOSTART, BST_UNCHECKED);
     CheckDlgButton(optionsWindow, IDC_DRIVE_LETTER, BST_UNCHECKED);
+    {
+        HANDLE locked;
+        DWORD previousInterval = settings.interval;
+        REQUIRE(SettingsPath(path));
+        locked = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        REQUIRE(locked != INVALID_HANDLE_VALUE);
+        Command(optionsWindow, IDOK);
+        CloseHandle(locked);
+        REQUIRE(optionsWindow && settings.interval == previousInterval &&
+                !lstrcmpW(lastAlert, L"Could not save settings. Check that the application folder is writable."));
+    }
     Command(optionsWindow, IDOK);
     REQUIRE(!optionsWindow && SettingsPath(path));
     { WCHAR letters[16]; GetPrivateProfileStringW(L"Options", L"Drives", L"missing", letters, ARRAYSIZE(letters), path); REQUIRE(!lstrcmpW(letters, L"C,E")); }
-    REQUIRE(GetPrivateProfileIntW(L"Options", L"FreeColor", -1, path) == RGB(18, 52, 86));
-    REQUIRE(GetPrivateProfileIntW(L"Options", L"UsedColor", -1, path) == RGB(171, 205, 239));
+    {
+        WCHAR color[16];
+        GetPrivateProfileStringW(L"Options", L"FreeColor", L"", color, ARRAYSIZE(color), path);
+        REQUIRE(!lstrcmpW(color, L"#123456"));
+        GetPrivateProfileStringW(L"Options", L"UsedColor", L"", color, ARRAYSIZE(color), path);
+        REQUIRE(!lstrcmpW(color, L"#ABCDEF"));
+    }
     REQUIRE(GetPrivateProfileIntW(L"Options", L"PollingInterval", -1, path) == 30);
     REQUIRE(GetPrivateProfileIntW(L"Options", L"AutomaticStart", -1, path) == 0);
     REQUIRE(GetPrivateProfileIntW(L"Options", L"DrawDriveLetter", -1, path) == 0);
@@ -685,11 +925,19 @@ static BOOL TestNewOptions(void)
         LoadSettings(&previous);
         REQUIRE(previous.drives == 20);
         REQUIRE(previous.usedColor == 1193046);
+        REQUIRE(WritePrivateProfileStringW(L"Options", L"Drives", L"c, E", path));
+        LoadSettings(&previous);
+        REQUIRE(previous.drives == 20);
         cleared = previous;
         cleared.drives = 0;
         REQUIRE(SaveSettings(&cleared, &previous));
-        REQUIRE(GetPrivateProfileIntW(L"Options", L"UsedColor", -1, path) == 1193046);
-        REQUIRE(GetPrivateProfileIntW(L"Options", L"AllocatedColor", -1, path) == (UINT)-1);
+        {
+            WCHAR color[16];
+            GetPrivateProfileStringW(L"Options", L"UsedColor", L"", color, ARRAYSIZE(color), path);
+            REQUIRE(!lstrcmpW(color, L"#563412"));
+            GetPrivateProfileStringW(L"Options", L"AllocatedColor", L"missing", color, ARRAYSIZE(color), path);
+            REQUIRE(!lstrcmpW(color, L"missing"));
+        }
         {
             WCHAR letters[16];
             GetPrivateProfileStringW(L"Options", L"Drives", L"missing", letters, ARRAYSIZE(letters), path);
@@ -734,9 +982,24 @@ static BOOL SetFixtureSize(LPCWSTR file, DWORD bytes)
 static void NotifySizeRow(UINT code, int row)
 {
     NMITEMACTIVATE event = {0};
+    RECT bounds;
     event.hdr.hwndFrom = entryList;
     event.hdr.code = code;
     event.iItem = row;
+    ListView_EnsureVisible(entryList, row, FALSE);
+    if (ListView_GetItemRect(entryList, row, &bounds, LVIR_BOUNDS)) {
+        event.ptAction.x = ListView_GetColumnWidth(entryList, 0) + 2;
+        event.ptAction.y = (bounds.top + bounds.bottom) / 2;
+    }
+    SendMessageW(explorerWindow, WM_NOTIFY, 0, (LPARAM)&event);
+}
+
+static void ClickSizeColumn(int column)
+{
+    NMLISTVIEW event = {0};
+    event.hdr.hwndFrom = entryList;
+    event.hdr.code = LVN_COLUMNCLICK;
+    event.iSubItem = column;
     SendMessageW(explorerWindow, WM_NOTIFY, 0, (LPARAM)&event);
 }
 
@@ -752,16 +1015,48 @@ static BOOL InspectSizeExplorer(LPCWSTR root, LPCWSTR folder, LPCWSTR nestedFile
     REQUIRE(ListView_GetExtendedListViewStyle(entryList) & LVS_EX_GRIDLINES);
     STEP("SWFN-135", "PASS all three windows share the resource icons and use the Windows message font.");
     REQUIRE(WaitForListing());
-    REQUIRE(visible->count == 2);
+    REQUIRE(visible->count == 3);
+    ListView_GetItemText(entryList, 3, 1, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"0 B (incomplete)"));
     REQUIRE(!(GetWindowLongPtrW(entryList, GWL_STYLE) & WS_HSCROLL));
     REQUIRE(SetWindowPos(explorerWindow, NULL, 0, 0, 280, 115,
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
     REQUIRE(GetWindowLongPtrW(entryList, GWL_STYLE) & WS_VSCROLL);
     REQUIRE(!(GetWindowLongPtrW(entryList, GWL_STYLE) & WS_HSCROLL));
+    ClickSizeColumn(0);
+    ListView_GetItemText(entryList, 0, 0, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"..."));
+    ListView_GetItemText(entryList, 1, 0, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"root.bin"));
+    ClickSizeColumn(1);
+    ListView_GetItemText(entryList, 1, 1, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"2 KB"));
+    ClickSizeColumn(1);
+    ListView_GetItemText(entryList, 1, 1, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"500 B"));
+    ListView_GetItemText(entryList, 3, 0, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"AAA unreadable"));
+    ClickSizeColumn(0);
+    ListView_GetItemText(entryList, 1, 0, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"Folder"));
     ListView_GetItemText(entryList, 1, 1, cell, ARRAYSIZE(cell));
     REQUIRE(!lstrcmpW(cell, L"2 KB"));
     ListView_GetItemText(entryList, 2, 1, cell, ARRAYSIZE(cell));
     REQUIRE(!lstrcmpW(cell, L"500 B"));
+    {
+        unsigned countBefore = exploreCalls;
+        menuChoice = ROW_EXPLORE;
+        NotifySizeRow(NM_RCLICK, 2);
+        REQUIRE(rowMenuLabels && (rowMenuState & MF_GRAYED) && exploreCalls == countBefore);
+        NotifySizeRow(NM_RCLICK, 1);
+        REQUIRE(rowMenuLabels && !(rowMenuState & MF_GRAYED) &&
+                exploreCalls == countBefore + 1 && !lstrcmpW(exploredDrive, folder));
+        menuChoice = ROW_OPEN;
+        NotifySizeRow(NM_RCLICK, 1);
+        REQUIRE(WaitForListing() && !lstrcmpW(currentPath, folder));
+        NotifySizeRow(NM_DBLCLK, 0);
+        REQUIRE(!lstrcmpW(currentPath, root) && WaitForListing());
+    }
     NotifySizeRow(NM_CLICK, 1);
     REQUIRE(!lstrcmpW(currentPath, root));
     NotifySizeRow(NM_DBLCLK, 1);
@@ -786,25 +1081,30 @@ static BOOL InspectSizeExplorer(LPCWSTR root, LPCWSTR folder, LPCWSTR nestedFile
 static BOOL TestSizeExplorer(void)
 {
     WCHAR temp[MAX_PATH], root[MAX_PATH], folder[MAX_PATH], rootFile[MAX_PATH], nestedFile[MAX_PATH];
+    WCHAR deniedFolder[MAX_PATH];
     BOOL result = FALSE;
     REQUIRE(GetTempPathW(ARRAYSIZE(temp), temp) && GetTempFileNameW(temp, L"TDS", 0, root));
     if (!DeleteFileW(root) || !CreateDirectoryW(root, NULL))
         return FALSE;
     if (!JoinPath(folder, root, L"Folder") || !JoinPath(rootFile, root, L"root.bin") ||
-        !JoinPath(nestedFile, folder, L"nested.bin")) {
+        !JoinPath(nestedFile, folder, L"nested.bin") ||
+        !JoinPath(deniedFolder, root, L"AAA unreadable") ||
+        !JoinPath(deniedSearch, deniedFolder, L"*")) {
         RemoveDirectoryW(root);
         return FALSE;
     }
-    if (CreateDirectoryW(folder, NULL) && SetFixtureSize(rootFile, 500) && SetFixtureSize(nestedFile, 2500))
+    if (CreateDirectoryW(folder, NULL) && CreateDirectoryW(deniedFolder, NULL) &&
+        SetFixtureSize(rootFile, 500) && SetFixtureSize(nestedFile, 2500))
         result = InspectSizeExplorer(root, folder, nestedFile);
     if (explorerWindow)
         DestroyWindow(explorerWindow);
     DeleteFileW(nestedFile);
     DeleteFileW(rootFile);
     RemoveDirectoryW(folder);
+    RemoveDirectoryW(deniedFolder);
     RemoveDirectoryW(root);
     REQUIRE(result);
-    STEP("SWFN-131", "PASS native list and filesystem fixture: file and folder sizes, parent navigation, cached listing and background refresh.");
+    STEP("SWFN-131", "PASS native list and filesystem fixture: sizes, incomplete indication and ordering, folder commands, parent navigation, and cached refresh.");
     return TRUE;
 }
 
@@ -835,7 +1135,9 @@ static BOOL RunCases(void)
     REQUIRE(TestUi());
     REQUIRE(TestSizeExplorer());
     REQUIRE(TestWindowPositions());
+    REQUIRE(TestSlowDrive());
     REQUIRE(TestDriveInputs());
+    REQUIRE(TestQuotaCache());
     REQUIRE(!IsWindowVisible(mainWindow));
     STEP("SWFN-17", "PARTIAL hidden host and dialog-close behavior passed; separate release-process restart is covered independently only by the startup check.");
     deletesBefore = deleteCalls;

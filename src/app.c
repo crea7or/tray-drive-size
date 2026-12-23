@@ -22,8 +22,16 @@ enum {
 typedef struct {
     SpaceReading space;
     BOOL valid;
+    BOOL completed;
     DWORD generation;
 } DriveReading;
+
+typedef struct {
+    HANDLE ready;
+    HANDLE thread;
+    BOOL busy;
+    DWORD generation;
+} DriveWorker;
 
 typedef struct {
     HANDLE workChanged;
@@ -35,6 +43,7 @@ typedef struct {
     DWORD interval;
     DWORD generation;
     DriveReading latest[DRIVE_COUNT];
+    DriveWorker workers[DRIVE_COUNT];
 } Polling;
 
 typedef struct {
@@ -93,26 +102,48 @@ static void SaveDialogPosition(HWND window, const WCHAR *name)
     }
 }
 
+static DWORD WINAPI PollDrive(void *argument)
+{
+    unsigned drive = (unsigned)(UINT_PTR)argument;
+    DriveWorker *worker = &polling.workers[drive];
+    HANDLE events[] = {polling.stop, worker->ready};
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    while (WaitForMultipleObjects(ARRAYSIZE(events), events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+        DriveReading reading = {0};
+        reading.generation = worker->generation;
+        reading.valid = ReadDriveSpace(drive, &reading.space);
+        reading.completed = TRUE;
+        EnterCriticalSection(&polling.lock);
+        polling.latest[drive] = reading;
+        PostMessageW(mainWindow, WM_READING, drive, 0);
+        worker->busy = FALSE;
+        LeaveCriticalSection(&polling.lock);
+    }
+    if (SUCCEEDED(com))
+        CoUninitialize();
+    return 0;
+}
+
 static void PollPass(DWORD drives, DWORD generation)
 {
     unsigned drive;
+    EnterCriticalSection(&polling.lock);
     for (drive = 0; drive < DRIVE_COUNT; ++drive) {
-        DriveReading reading = {0};
-        if (!(drives & (1u << drive)))
+        DriveWorker *worker = &polling.workers[drive];
+        if (!(drives & (1u << drive)) || worker->busy)
             continue;
-        if (WaitForSingleObject(polling.stop, 0) == WAIT_OBJECT_0)
-            return;
-        if (WaitForSingleObject(polling.workChanged, 0) == WAIT_OBJECT_0) {
-            SetEvent(polling.workChanged);
-            return;
+        if (!worker->ready)
+            worker->ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (worker->ready && !worker->thread)
+            worker->thread = CreateThread(NULL, 0, PollDrive, (void *)(UINT_PTR)drive, 0, NULL);
+        if (worker->thread) {
+            worker->generation = generation;
+            worker->busy = TRUE;
+            SetEvent(worker->ready);
         }
-        reading.valid = ReadDriveSpace(drive, &reading.space);
-        reading.generation = generation;
-        EnterCriticalSection(&polling.lock);
-        polling.latest[drive] = reading;
-        LeaveCriticalSection(&polling.lock);
-        PostMessageW(mainWindow, WM_READING, drive, 0);
     }
+    LeaveCriticalSection(&polling.lock);
 }
 
 static DWORD WINAPI PollingThread(void *unused)
@@ -120,7 +151,6 @@ static DWORD WINAPI PollingThread(void *unused)
     HANDLE events[] = {polling.stop, polling.workChanged, polling.timer};
     DWORD drives = 0;
     DWORD generation = 0;
-    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     (void)unused;
 
     for (;;) {
@@ -146,8 +176,6 @@ static DWORD WINAPI PollingThread(void *unused)
             break;
         }
     }
-    if (SUCCEEDED(com))
-        CoUninitialize();
     return 0;
 }
 
@@ -173,12 +201,31 @@ static void SetPolling(void)
 
 static BOOL StopPolling(void)
 {
+    HANDLE threads[DRIVE_COUNT];
+    DWORD count = 0;
+    unsigned drive;
+
     if (polling.thread) {
         SetEvent(polling.stop);
         CancelSynchronousIo(polling.thread);
         if (WaitForSingleObject(polling.thread, 1000) != WAIT_OBJECT_0)
             return FALSE;
         CloseHandle(polling.thread);
+    }
+    for (drive = 0; drive < DRIVE_COUNT; ++drive) {
+        HANDLE thread = polling.workers[drive].thread;
+        if (thread) {
+            CancelSynchronousIo(thread);
+            threads[count++] = thread;
+        }
+    }
+    if (count && WaitForMultipleObjects(count, threads, TRUE, 1000) != WAIT_OBJECT_0)
+        return FALSE;
+    for (drive = 0; drive < DRIVE_COUNT; ++drive) {
+        if (polling.workers[drive].thread)
+            CloseHandle(polling.workers[drive].thread);
+        if (polling.workers[drive].ready)
+            CloseHandle(polling.workers[drive].ready);
     }
     if (polling.timer)
         CloseHandle(polling.timer);
@@ -247,6 +294,8 @@ static BOOL UpdateDriveIcon(unsigned drive, SIZE size)
 
     if (!set)
         return FALSE;
+    if (!reading->completed)
+        return PutTrayIcon(drive + 1, set->unavailable, L"Reading drive space...");
     if (!reading->valid)
         return PutTrayIcon(drive + 1, set->unavailable, L"Drive space unavailable");
     FormatDriveTooltip(tooltip, &reading->space);
@@ -266,7 +315,8 @@ static BOOL UpdateEmptyIcon(SIZE size)
         emptyIcon = replacement;
         emptySize = size;
     }
-    success = PutTrayIcon(TRAY_EMPTY, emptyIcon, L"No drives selected");
+    success = PutTrayIcon(TRAY_EMPTY, emptyIcon,
+                         settings.drives ? L"Setting up drive icons..." : L"No drives selected");
     if (previous)
         DestroyIcon(previous);
     return success;
@@ -277,19 +327,26 @@ static void SyncTray(void)
     SIZE size = TrayIconSize();
     unsigned drive;
     BOOL success = TRUE;
+    BOOL haveDriveIcon = FALSE;
 
-    if (settings.drives)
-        RemoveTrayIcon(TRAY_EMPTY);
+    if (!settings.drives && !UpdateEmptyIcon(size)) {
+        SetTimer(mainWindow, RETRY_TIMER, 1000, NULL);
+        return;
+    }
     for (drive = 0; drive < DRIVE_COUNT; ++drive) {
         if (settings.drives & (1u << drive)) {
             if (!UpdateDriveIcon(drive, size))
                 success = FALSE;
+            if (added[drive + 1])
+                haveDriveIcon = TRUE;
         } else {
             RemoveTrayIcon(drive + 1);
         }
     }
-    if (!settings.drives)
-        success = UpdateEmptyIcon(size);
+    if (haveDriveIcon)
+        RemoveTrayIcon(TRAY_EMPTY);
+    else if (settings.drives)
+        UpdateEmptyIcon(size);
     if (success)
         KillTimer(mainWindow, RETRY_TIMER);
     else
@@ -307,7 +364,8 @@ static void UpdateReading(unsigned drive)
     LeaveCriticalSection(&polling.lock);
     if (reading.generation != polling.generation)
         return;
-    displayChanged = reading.valid != readings[drive].valid ||
+    displayChanged = reading.completed != readings[drive].completed ||
+        reading.valid != readings[drive].valid ||
         (reading.valid && reading.space.level != readings[drive].space.level);
     if (!displayChanged && reading.valid) {
         WCHAR before[DRIVE_TOOLTIP_LENGTH], after[DRIVE_TOOLTIP_LENGTH];
@@ -316,8 +374,12 @@ static void UpdateReading(unsigned drive)
         displayChanged = lstrcmpW(before, after) != 0;
     }
     readings[drive] = reading;
-    if ((displayChanged || !added[drive + 1]) && !UpdateDriveIcon(drive, TrayIconSize()))
-        SetTimer(mainWindow, RETRY_TIMER, 1000, NULL);
+    if (displayChanged || !added[drive + 1]) {
+        if (UpdateDriveIcon(drive, TrayIconSize()))
+            RemoveTrayIcon(TRAY_EMPTY);
+        else
+            SetTimer(mainWindow, RETRY_TIMER, 1000, NULL);
+    }
 }
 
 static void ApplySettings(const Settings *changed)
@@ -327,22 +389,17 @@ static void ApplySettings(const Settings *changed)
     unsigned drive;
     for (drive = 0; drive < DRIVE_COUNT; ++drive)
         if (changedDrives & (1u << drive))
-            readings[drive].valid = FALSE;
+            ZeroMemory(&readings[drive], sizeof(readings[drive]));
     settings = *changed;
     if (scheduleChanged)
         SetPolling();
     SyncTray();
 }
 
-static void ColorText(WCHAR *text, COLORREF color)
-{
-    wsprintfW(text, L"#%02X%02X%02X", GetRValue(color), GetGValue(color), GetBValue(color));
-}
-
 static void UpdateColorControl(HWND dialog, int control, COLORREF color)
 {
     WCHAR text[8];
-    ColorText(text, color);
+    FormatOptionColor(text, color);
     SetDlgItemTextW(dialog, control, text);
     InvalidateRect(GetDlgItem(dialog, control), NULL, TRUE);
 }
@@ -368,7 +425,7 @@ static void DrawColorControl(DRAWITEMSTRUCT *item)
     FrameRect(item->hDC, &swatch, GetSysColorBrush(COLOR_WINDOWTEXT));
     text = border;
     text.left = swatch.right + 6;
-    ColorText(hex, color);
+    FormatOptionColor(hex, color);
     SetTextColor(item->hDC, GetSysColor(COLOR_BTNTEXT));
     SetBkMode(item->hDC, TRANSPARENT);
     {
@@ -399,7 +456,7 @@ static void ChooseSettingColor(HWND dialog, int control)
 
 static DWORD WINAPI DiscoveryThread(void *request)
 {
-    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     DWORD drives = DiscoverDrives();
     if (SUCCEEDED(com))
         CoUninitialize();
@@ -454,7 +511,8 @@ static BOOL SaveOptions(HWND dialog)
     options.draft.automaticStart = IsDlgButtonChecked(dialog, IDC_AUTOSTART) == BST_CHECKED;
     options.draft.drawDriveLetter = IsDlgButtonChecked(dialog, IDC_DRIVE_LETTER) == BST_CHECKED;
     if (!SaveSettings(&options.draft, &settings)) {
-        MessageBoxW(dialog, L"Windows could not save the settings.", L"Tray Drive Size", MB_OK | MB_ICONERROR);
+        MessageBoxW(dialog, L"Could not save settings. Check that the application folder is writable.",
+                    L"Tray Drive Size", MB_OK | MB_ICONERROR);
         return FALSE;
     }
     ApplySettings(&options.draft);
@@ -657,7 +715,7 @@ static LRESULT CALLBACK MainProc(HWND window, UINT message, WPARAM wParam, LPARA
         BOOL legacy = !icon && wParam > 0 && wParam <= TRAY_EMPTY && !version4[wParam];
         if (legacy)
             icon = (UINT)wParam;
-        if (event == WM_LBUTTONDBLCLK) {
+        if (event == WM_LBUTTONDBLCLK || event == NIN_KEYSELECT) {
             OpenDriveInExplorer(icon);
         } else if (event == WM_CONTEXTMENU || (legacy && event == WM_RBUTTONUP)) {
             POINT point;
@@ -686,7 +744,6 @@ static LRESULT CALLBACK MainProc(HWND window, UINT message, WPARAM wParam, LPARA
         /* Fall through. */
     case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
-    case WM_DPICHANGED:
         if (mainWindow && !stopping) {
             KeepDialogVisible(optionsWindow, NULL);
             KeepDialogVisible(aboutWindow, NULL);

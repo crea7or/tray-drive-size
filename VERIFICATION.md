@@ -27,6 +27,10 @@ Section ID: SWFN-100-SEC-1
 - The commit ID is the same as the ID in the build record.
 - The notice reads `Built with Edireq (c) 2026`.
 
+**Additional check**
+
+Compare the displayed commit with Git HEAD. Repeat with a modified checkout and check for the (modified) suffix.
+
 #### [SWFN-15] Edireq website link
 
 **Verifies:** SWFN-14
@@ -48,7 +52,7 @@ Section ID: SWFN-100-SEC-2
 
 #### [SWFN-17] Tray interface at start
 
-**Verifies:** SWFN-16
+**Verifies:** SWFN-148, SWFN-16
 
 **Procedure**
 
@@ -66,6 +70,10 @@ Section ID: SWFN-100-SEC-2
 
 - The application has no visible main window at either startup or when a dialog closes.
 - Options and About are the only application windows that open during the test.
+
+**Additional check**
+
+Start a second copy in the same Windows session. Check that the second process stops without adding tray icons.
 
 #### [SWFN-19] Context menu on all tray icons
 
@@ -136,7 +144,7 @@ Section ID: SWFN-100-SEC-2
 
 #### [SWFN-114] Open the selected drive in Explorer
 
-**Verifies:** SWFN-111, SWFN-112, SWFN-113
+**Verifies:** SWFN-111, SWFN-112, SWFN-113, SWFN-147
 
 **Procedure**
 
@@ -156,6 +164,10 @@ Section ID: SWFN-100-SEC-2
 - Open in Explorer is the default command in each drive icon menu.
 - Each menu selection and double-click opens the root of the drive for that icon in Windows Explorer.
 
+**Additional check**
+
+Focus a selected drive icon with the keyboard. Press Enter. Check that the same drive opens in Windows Explorer. Repeat on the no-selection icon and check that no Explorer window opens.
+
 ### 3 Application platform and build
 
 Section ID: SWFN-100-SEC-3
@@ -168,9 +180,9 @@ Section ID: SWFN-100-SEC-3
 
 1. Use a clean Windows 7 x86 system.
 2. Start the x86 release executable.
-3. Do the About and menu tests SWFN-13, SWFN-15, SWFN-17, SWFN-19, SWFN-22, and SWFN-25.
-4. Do the Options tests SWFN-36, SWFN-43, SWFN-47, SWFN-52, and SWFN-54.
-5. Do the drive and tray tests SWFN-59, SWFN-63, SWFN-65, SWFN-68, SWFN-74, SWFN-77, and SWFN-80.
+3. Do the About and menu tests SWFN-13, SWFN-15, SWFN-17, SWFN-19, SWFN-22, SWFN-25, and SWFN-114.
+4. Do the Options tests SWFN-36, SWFN-43, SWFN-47, SWFN-52, SWFN-54, SWFN-99, and SWFN-110.
+5. Do the drive and tray tests SWFN-59, SWFN-63, SWFN-65, SWFN-68, SWFN-74, SWFN-77, SWFN-80, SWFN-131, SWFN-135, and SWFN-142.
 6. Use a test build with the same Windows target for cases that need test inputs or tracing.
 
 **Expected results**
@@ -305,7 +317,7 @@ Section ID: SWFN-100-SEC-4
 
 #### [SWFN-52] Automatic start at Windows sign-in
 
-**Verifies:** SWFN-48, SWFN-49, SWFN-50, SWFN-51
+**Verifies:** SWFN-149, SWFN-48, SWFN-49, SWFN-50, SWFN-51
 
 **Procedure**
 
@@ -333,9 +345,13 @@ Section ID: SWFN-100-SEC-4
 - The application starts automatically on the first and third sign-ins.
 - The application does not start automatically on the second sign-in.
 
+**Additional check**
+
+Set the Run entry to another executable path. Start a different copy. Check that the Run entry keeps the original path when the application starts and when Options is saved with automatic start off.
+
 #### [SWFN-54] Saved settings after restart
 
-**Verifies:** SWFN-107, SWFN-53, SWFN-82, SWFN-83, SWFN-84, SWFN-85, SWFN-97, SWFN-98
+**Verifies:** SWFN-107, SWFN-150, SWFN-153, SWFN-53, SWFN-82, SWFN-83, SWFN-84, SWFN-85, SWFN-97, SWFN-98
 
 **Procedure**
 
@@ -366,6 +382,10 @@ Section ID: SWFN-100-SEC-4
 - The drive letter checkbox is clear.
 - The drive selection is stored as `Drives=C,E`. After the second save, the drive selection value is empty.
 
+**Additional check**
+
+Check the saved colors in #RRGGBB format. Repeat with a legacy decimal color and a drive list with lowercase letters and spaces. The application restores both values. Try to save Options with the INI destination unavailable. The application must show a save error and retain the active settings.
+
 #### [SWFN-99] Drive letter display setting
 
 **Verifies:** SWFN-71, SWFN-90, SWFN-94, SWFN-95, SWFN-96
@@ -395,7 +415,7 @@ Section ID: SWFN-100-SEC-4
 
 #### [SWFN-110] Save and restore window positions
 
-**Verifies:** SWFN-101, SWFN-102, SWFN-103, SWFN-104, SWFN-105, SWFN-106
+**Verifies:** SWFN-101, SWFN-102, SWFN-103, SWFN-104, SWFN-105, SWFN-106, SWFN-151, SWFN-152
 
 **Procedure**
 
@@ -419,13 +439,17 @@ Section ID: SWFN-100-SEC-4
 - An open window moves into view when the display work area changes.
 - Each window opens in view if its saved position is outside the work area. If the full window cannot fit, its title bar stays visible.
 
+**Additional check**
+
+Remove both saved positions before the first open. Check that each window opens at the center of the display work area.
+
 ### 5 Application core
 
 Section ID: SWFN-100-SEC-5
 
 #### [SWFN-59] Drive polling and free space data
 
-**Verifies:** SWFN-55, SWFN-56, SWFN-57, SWFN-58
+**Verifies:** SWFN-145, SWFN-146, SWFN-55, SWFN-56, SWFN-57, SWFN-58
 
 **Procedure**
 
@@ -448,6 +472,10 @@ Section ID: SWFN-100-SEC-5
 - No periodic read occurs for E. Reads for drive discovery are outside the periodic trace.
 - The application uses `lpTotalNumberOfFreeBytes` as the total free bytes in each case.
 - The calculation uses 8 TiB total and 2 TiB free in both cases. The result in each case is 75%.
+
+**Additional check**
+
+Block one drive read across two poll intervals. Check that another selected drive continues to be read at each interval and the blocked drive has no overlapping read. On the Windows fallback path, repeat reads on the same identifiable volume within 30 seconds. Check that the quota state check is reused. Change the reported capacity or wait for expiry. Check that the application checks the quota state again.
 
 #### [SWFN-63] Tray icons for drive selections
 
@@ -570,7 +598,7 @@ Use 16 × 16 tray icons. Clear the drive letter checkbox. Save Options.
 
 #### [SWFN-80] Unusable drive space data and recovery
 
-**Verifies:** SWFN-78, SWFN-79, SWFN-90, SWFN-92, SWFN-93
+**Verifies:** SWFN-143, SWFN-144, SWFN-78, SWFN-79, SWFN-90, SWFN-92, SWFN-93
 
 **Setup**
 
@@ -596,9 +624,13 @@ Set the drive letter checkbox in Options. Save Options.
 - The icon for the other drive keeps its indicator.
 - The first successful read restores the affected indicator at the new level. The tooltip no longer gives the unavailable message.
 
+**Additional check**
+
+Delay the first read and check for Reading drive space... before the failure result. Make Windows reject all first drive icon registrations. Check that the fallback tray menu is available until a drive icon registers.
+
 #### [SWFN-131] Size explorer navigation, sizes, and refresh
 
-**Verifies:** SWFN-119, SWFN-120, SWFN-121, SWFN-122, SWFN-123, SWFN-124, SWFN-125, SWFN-126, SWFN-127, SWFN-128, SWFN-129, SWFN-130, SWFN-132
+**Verifies:** SWFN-119, SWFN-120, SWFN-121, SWFN-122, SWFN-123, SWFN-124, SWFN-125, SWFN-126, SWFN-127, SWFN-128, SWFN-129, SWFN-130, SWFN-132, SWFN-136, SWFN-137, SWFN-138, SWFN-139, SWFN-140, SWFN-141
 
 **Procedure**
 
@@ -617,6 +649,50 @@ Set the drive letter checkbox in Options. Save Options.
 - File sizes show their data lengths. Folder sizes include files in subfolders. Amounts use the same whole units as the tray tooltip.
 - A folder with incomplete size data has an indication.
 - The list shows horizontal and vertical grid lines. A single click only selects a folder. A double-click opens it. Double-clicking the `...` entry opens the parent folder. The entry is absent at the drive root.
-- The cached list appears on return to the folder. The background read replaces it with current results.
+- The cached list appears on return to the folder. A successful background read replaces it with current results for the folder still open.
+
+**Window size check**
+
+Make the window narrow and short enough that its rows do not fit. Check that all columns fit the window width without horizontal scrolling. Scroll vertically to the last row.
+
+**Sorting and folder commands**
+
+1. Click the Name header twice. Record the order after each click.
+2. Click the Size header twice. Record the order after each click.
+3. In a folder below the drive root, examine the position of the `...` row after sorting.
+4. Right-click a folder in the list. Select Open.
+5. Return to the parent folder. Right-click the same folder. Select Open in Explorer.
+6. Right-click a file. Examine its commands.
+
+**Expected results**
+
+- Name sorts by name. Size sorts by byte count, largest first on the first Size click. A second click reverses the order. Entries without a complete size stay below entries with a complete size.
+- The `...` row stays at the top.
+- Open shows the selected folder in Size explorer.
+- Open in Explorer opens the selected folder in Windows Explorer.
+- Open and Open in Explorer are unavailable on file rows.
+
+#### [SWFN-142] Free and used space in the drive tooltip
+
+**Verifies:** SWFN-115, SWFN-116, SWFN-117, SWFN-118
+
+**Procedure**
+
+1. Supply valid space data for a drive with 1000 free bytes and 999 used bytes.
+2. Examine the drive tooltip.
+3. Change the total to 200 bytes with one byte used.
+4. Examine the tooltip after the next poll.
+5. Repeat with free bytes equal to capacity.
+6. For each unit boundary, supply byte counts one below, at, and one above that boundary for both amounts.
+7. Supply 2000 bytes total with 1000 bytes free.
+8. Change the sample to 4000 bytes total with 2000 bytes free.
+9. Examine the tooltip after the next poll.
+
+**Expected results**
+
+- The tooltip shows Free on the first line and Used on the second line. Each line has a whole percentage and a whole amount. Neither line has the drive letter.
+- The first sample shows 1 KB free and 999 B used. The second sample shows 99% free and 1% used. The fully free sample shows 100% free and 0 B used.
+- Each amount uses B, KB, MB, GB, or TB at the specified powers of 1000, with no decimal digits. Values below each boundary stay in the lower unit. Values at the boundary or higher use the higher unit.
+- For the last two samples, the percentages stay at 50%. Both amounts change from 1 KB to 2 KB.
 
 Created with [Edireq](https://edireq.com).

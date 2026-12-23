@@ -53,23 +53,59 @@ static DWORD ReadValue(const WCHAR *path, LPCWSTR key, DWORD fallback, DWORD low
 
 static DWORD ReadDrives(const WCHAR *path)
 {
-    WCHAR value[80];
+    WCHAR value[256];
+    LPCWSTR next = value;
     DWORD mask = 0;
     DWORD length = GetPrivateProfileStringW(section, keys[0], L"", value, ARRAYSIZE(value), path);
-    DWORD index;
     if (!length || length >= ARRAYSIZE(value) - 1)
         return 0;
     /* Accept old decimal masks until the next save writes the letter list. */
     if (value[0] >= L'0' && value[0] <= L'9')
         return ReadValue(path, keys[0], 0, 0, 0x03ffffff);
-    for (index = 0; index < length; index += 2) {
-        WCHAR letter = value[index];
-        if (letter < L'A' || letter > L'Z' ||
-            (index + 1 < length && (value[index + 1] != L',' || index + 2 == length)))
+    do {
+        WCHAR letter;
+        while (*next == L' ' || *next == L'\t')
+            ++next;
+        letter = *next;
+        if (letter >= L'a' && letter <= L'z')
+            letter -= L'a' - L'A';
+        if (letter < L'A' || letter > L'Z')
             return 0;
+        ++next;
         mask |= 1u << (letter - L'A');
+        while (*next == L' ' || *next == L'\t')
+            ++next;
+        if (!*next)
+            return mask;
+    } while (*next++ == L',');
+    return 0;
+}
+
+void FormatOptionColor(WCHAR text[8], COLORREF color)
+{
+    wsprintfW(text, L"#%02X%02X%02X", GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
+static COLORREF ReadColor(LPCWSTR path, LPCWSTR key, COLORREF fallback)
+{
+    WCHAR text[16];
+    DWORD i, rgb = 0;
+    if (GetPrivateProfileStringW(section, key, L"", text, ARRAYSIZE(text), path) == 7 &&
+        text[0] == L'#') {
+        for (i = 1; i < 7; ++i) {
+            WCHAR c = text[i];
+            if (c >= L'a' && c <= L'f')
+                c -= L'a' - L'A';
+            if (c >= L'0' && c <= L'9')
+                rgb = rgb * 16 + (c - L'0');
+            else if (c >= L'A' && c <= L'F')
+                rgb = rgb * 16 + (c - L'A' + 10);
+            else
+                return fallback;
+        }
+        return RGB(rgb >> 16, rgb >> 8, rgb);
     }
-    return mask;
+    return ReadValue(path, key, fallback, 0, 0xffffff);
 }
 
 BOOL ReadWindowPosition(const WCHAR *name, POINT *point)
@@ -127,9 +163,9 @@ void LoadSettings(Settings *settings)
     if (!SettingsPath(path))
         return;
     settings->drives = ReadDrives(path);
-    settings->freeColor = ReadValue(path, keys[1], defaults.freeColor, 0, 0xffffff);
-    settings->usedColor = ReadValue(path, keys[2],
-        ReadValue(path, legacyUsedColorKey, defaults.usedColor, 0, 0xffffff), 0, 0xffffff);
+    settings->freeColor = ReadColor(path, keys[1], defaults.freeColor);
+    settings->usedColor = ReadColor(path, keys[2],
+        ReadColor(path, legacyUsedColorKey, defaults.usedColor));
     settings->interval = ReadValue(path, keys[3], defaults.interval, 1, 60);
     settings->automaticStart = ReadValue(path, keys[4], defaults.automaticStart, 0, 1);
     settings->drawDriveLetter = ReadValue(path, keys[5], defaults.drawDriveLetter, 0, 1);
@@ -138,20 +174,30 @@ void LoadSettings(Settings *settings)
 BOOL UpdateAutomaticStart(BOOL enabled)
 {
     WCHAR command[260];
+    WCHAR existing[260];
     HKEY key;
     LSTATUS result;
     DWORD count;
-
-    if (!enabled) {
-        result = RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, applicationName);
-        return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND;
-    }
+    DWORD bytes = sizeof(existing);
     command[0] = L'"';
     count = GetModuleFileNameW(NULL, command + 1, ARRAYSIZE(command) - 2);
     if (!count || count >= ARRAYSIZE(command) - 2)
         return FALSE;
     command[count + 1] = L'"';
     command[count + 2] = L'\0';
+    result = RegGetValueW(HKEY_CURRENT_USER, runKey, applicationName, RRF_RT_REG_SZ,
+                          NULL, existing, &bytes);
+    if (result == ERROR_SUCCESS) {
+        if (lstrcmpiW(existing, command))
+            return TRUE;
+        if (!enabled)
+            return RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, applicationName) == ERROR_SUCCESS;
+        return TRUE;
+    }
+    if (result != ERROR_FILE_NOT_FOUND)
+        return FALSE;
+    if (!enabled)
+        return TRUE;
     result = RegCreateKeyExW(HKEY_CURRENT_USER, runKey, 0, NULL, 0, KEY_SET_VALUE,
                             NULL, &key, NULL);
     if (result != ERROR_SUCCESS)
@@ -191,7 +237,10 @@ BOOL SaveSettings(const Settings *settings, const Settings *previous)
         goto done;
     for (i = 1; i < ARRAYSIZE(keys); ++i) {
         WCHAR text[16];
-        wsprintfW(text, L"%u", values[i]);
+        if (i <= 2)
+            FormatOptionColor(text, values[i]);
+        else
+            wsprintfW(text, L"%u", values[i]);
         if (!WritePrivateProfileStringW(section, keys[i], text, temporary))
             goto done;
     }

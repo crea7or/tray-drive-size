@@ -2,9 +2,11 @@
 #include "drive.h"
 #include "window_style.h"
 #include <commctrl.h>
+#include <shellapi.h>
 #include <stdlib.h>
+#include <windowsx.h>
 
-enum { CACHE_COUNT = 16, SCAN_TIMER = 1 };
+enum { CACHE_COUNT = 16, SCAN_TIMER = 1, ROW_OPEN = 1, ROW_EXPLORE };
 
 typedef struct {
     WCHAR name[MAX_PATH];
@@ -33,6 +35,8 @@ static unsigned nextCache;
 static HANDLE scanThread;
 static Scan *scan;
 static BOOL refreshPending;
+static int sortColumn;
+static BOOL sortDescending;
 
 static BOOL JoinPath(WCHAR result[MAX_PATH], LPCWSTR base, LPCWSTR name)
 {
@@ -151,9 +155,18 @@ static BOOL AppendEntry(Listing *listing, const Entry *entry)
 static int __cdecl CompareEntries(const void *a, const void *b)
 {
     const Entry *left = a, *right = b;
-    if (left->folder != right->folder)
-        return left->folder ? -1 : 1;
-    return CompareStringOrdinal(left->name, -1, right->name, -1, TRUE) - CSTR_EQUAL;
+    int nameOrder = CompareStringOrdinal(left->name, -1, right->name, -1, TRUE) - CSTR_EQUAL;
+
+    if (left->complete != right->complete)
+        return left->complete ? -1 : 1;
+    if (sortColumn == 1) {
+        if (left->complete && left->bytes != right->bytes) {
+            int sizeOrder = left->bytes < right->bytes ? -1 : 1;
+            return sortDescending ? -sizeOrder : sizeOrder;
+        }
+        return nameOrder;
+    }
+    return sortDescending ? -nameOrder : nameOrder;
 }
 
 static DWORD WINAPI ScanFolder(void *state)
@@ -192,8 +205,6 @@ static DWORD WINAPI ScanFolder(void *state)
         result->listed = readable && !Cancelled(job) && GetLastError() == ERROR_NO_MORE_FILES;
         FindClose(search);
     }
-    if (result->count > 1 && !Cancelled(job))
-        qsort(result->entries, result->count, sizeof(*result->entries), CompareEntries);
     if (result->count && !Cancelled(job)) {
         SIZE_T bytes = result->count * sizeof(*result->entries);
         job->preview.entries = HeapAlloc(GetProcessHeap(), 0, bytes);
@@ -260,6 +271,8 @@ static void DisplayListing(Listing *listing)
     SIZE_T i;
     int row = 0;
     visible = listing;
+    if (listing && listing->count > 1)
+        qsort(listing->entries, listing->count, sizeof(*listing->entries), CompareEntries);
     SendMessageW(entryList, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(entryList);
     if (lstrlenW(currentPath) > 3)
@@ -281,6 +294,22 @@ static void DisplayListing(Listing *listing)
     FitColumns();
     SendMessageW(entryList, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(entryList, NULL, TRUE);
+}
+
+static void ShowSortDirection(void)
+{
+    HWND header = ListView_GetHeader(entryList);
+    int column;
+    for (column = 0; column < 2; ++column) {
+        HDITEMW item = {0};
+        item.mask = HDI_FORMAT;
+        if (Header_GetItem(header, column, &item)) {
+            item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            if (column == sortColumn)
+                item.fmt |= sortDescending ? HDF_SORTDOWN : HDF_SORTUP;
+            Header_SetItem(header, column, &item);
+        }
+    }
 }
 
 static void StartScan(void)
@@ -356,14 +385,13 @@ static void PollScan(void)
         StartScan();
 }
 
-static void ActivateRow(int index)
+static BOOL FolderForRow(int index, WCHAR path[MAX_PATH])
 {
     LVITEMW item = {0};
-    WCHAR path[MAX_PATH];
     item.mask = LVIF_PARAM;
     item.iItem = index;
     if (index < 0 || !ListView_GetItem(entryList, &item))
-        return;
+        return FALSE;
     if (item.lParam == -1) {
         WCHAR *parent;
         lstrcpyW(path, currentPath);
@@ -373,16 +401,55 @@ static void ActivateRow(int index)
         if (parent > path + 3)
             --parent;
         *parent = L'\0';
-        Navigate(path);
+        return TRUE;
     } else if (visible && (SIZE_T)item.lParam < visible->count) {
         const Entry *entry = &visible->entries[item.lParam];
-        if (entry->folder && !entry->link) {
-            if (JoinPath(path, currentPath, entry->name))
-                Navigate(path);
-            else
-                SetWindowTextW(statusLabel, L"The folder path is too long.");
-        }
+        if (entry->folder && !entry->link)
+            return JoinPath(path, currentPath, entry->name);
     }
+    return FALSE;
+}
+
+static void ActivateRow(int index)
+{
+    WCHAR path[MAX_PATH];
+    if (FolderForRow(index, path))
+        Navigate(path);
+}
+
+static int RowAt(POINT point)
+{
+    LVHITTESTINFO hit = {0};
+    hit.pt = point;
+    return ListView_SubItemHitTest(entryList, &hit);
+}
+
+static void ShowRowMenu(int index, POINT point)
+{
+    WCHAR path[MAX_PATH];
+    BOOL canOpen;
+    HMENU menu;
+    UINT command;
+    if (index < 0)
+        return;
+    canOpen = FolderForRow(index, path);
+    menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    AppendMenuW(menu, MF_STRING | (canOpen ? MF_ENABLED : MF_GRAYED), ROW_OPEN, L"&Open");
+    AppendMenuW(menu, MF_STRING | (canOpen ? MF_ENABLED : MF_GRAYED), ROW_EXPLORE, L"Open in &Explorer");
+    if (canOpen)
+        SetMenuDefaultItem(menu, ROW_OPEN, FALSE);
+    ListView_SetItemState(entryList, index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    ClientToScreen(entryList, &point);
+    /* The scan can refresh during the menu. Keep the original folder path. */
+    command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                             point.x, point.y, 0, explorerWindow, NULL);
+    DestroyMenu(menu);
+    if (canOpen && command == ROW_OPEN)
+        Navigate(path);
+    else if (canOpen && command == ROW_EXPLORE)
+        ShellExecuteW(explorerWindow, L"explore", path, NULL, NULL, SW_SHOWNORMAL);
 }
 
 static LRESULT CALLBACK SizeExplorerProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -414,6 +481,7 @@ static LRESULT CALLBACK SizeExplorerProc(HWND hwnd, UINT message, WPARAM wParam,
             SetWindowLongPtrW(header, GWL_STYLE,
                               GetWindowLongPtrW(header, GWL_STYLE) | HDS_NOSIZING);
         }
+        ShowSortDirection();
         return 0;
     }
     case WM_SIZE: {
@@ -429,12 +497,37 @@ static LRESULT CALLBACK SizeExplorerProc(HWND hwnd, UINT message, WPARAM wParam,
         NMHDR *notice = (NMHDR *)lParam;
         if (notice->hwndFrom == entryList) {
             if (notice->code == NM_DBLCLK)
-                ActivateRow(((NMITEMACTIVATE *)lParam)->iItem);
+                ActivateRow(RowAt(((NMITEMACTIVATE *)lParam)->ptAction));
+            else if (notice->code == NM_RCLICK) {
+                POINT point = ((NMITEMACTIVATE *)lParam)->ptAction;
+                ShowRowMenu(RowAt(point), point);
+                return TRUE;
+            }
             else if (notice->code == NM_RETURN)
                 ActivateRow(ListView_GetNextItem(entryList, -1, LVNI_FOCUSED));
+            else if (notice->code == LVN_COLUMNCLICK) {
+                int column = ((NMLISTVIEW *)notice)->iSubItem;
+                if (column == 0 || column == 1) {
+                    sortDescending = column == sortColumn ? !sortDescending : column == 1;
+                    sortColumn = column;
+                    ShowSortDirection();
+                    DisplayListing(visible);
+                }
+            }
         }
         return 0;
     }
+    case WM_CONTEXTMENU:
+        if ((HWND)wParam == entryList && GET_X_LPARAM(lParam) == -1 && GET_Y_LPARAM(lParam) == -1) {
+            int index = ListView_GetNextItem(entryList, -1, LVNI_FOCUSED);
+            RECT bounds;
+            if (index >= 0 && ListView_GetItemRect(entryList, index, &bounds, LVIR_BOUNDS)) {
+                POINT point = {bounds.left, bounds.bottom};
+                ShowRowMenu(index, point);
+            }
+            return 0;
+        }
+        break;
     case WM_TIMER:
         if (wParam == SCAN_TIMER)
             PollScan();

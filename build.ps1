@@ -17,6 +17,20 @@ function Invoke-BuildTool($Program, [string[]] $Arguments) {
     }
 }
 
+function Invoke-IsolatedTest([string] $Executable) {
+    $testDirectory = [IO.Directory]::CreateDirectory(
+        (Join-Path ([IO.Path]::GetTempPath()) ('TrayDriveSize-test-' + [Guid]::NewGuid().ToString('N'))))
+    $copy = Join-Path $testDirectory.FullName ([IO.Path]::GetFileName($Executable))
+    try {
+        Copy-Item -LiteralPath $Executable -Destination $copy
+        Invoke-BuildTool $copy @()
+    } finally {
+        [IO.File]::Delete($copy)
+        [IO.File]::Delete((Join-Path $testDirectory.FullName 'TrayDriveSize.ini'))
+        $testDirectory.Delete()
+    }
+}
+
 Push-Location $root
 try {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -39,30 +53,9 @@ try {
     $include = @((Join-Path $vc 'include'), $output)
     $include += @('shared', 'um', 'ucrt') | ForEach-Object { Join-Path $sdkVersion.FullName $_ }
 
-    # Record the exact packaged source without creating or modifying a user checkout.
-    $provenance = Join-Path $output 'provenance'
-    if (!(Test-Path (Join-Path $provenance 'HEAD'))) {
-        Invoke-BuildTool git @('init', '--bare', '--quiet', $provenance)
-    }
-    $gitRoot = @("--git-dir=$provenance", "--work-tree=$root")
-    $tracked = @('src', 'libs/msvcrt.lib', 'build.ps1', '.gitignore')
-    foreach ($projectFile in @('TrayDriveSize.sln', 'TrayDriveSize.vcxproj')) {
-        if (Test-Path $projectFile) { $tracked += $projectFile }
-    }
-    if (Test-Path 'tests') { $tracked += 'tests' }
-    if (Test-Path 'README.md') { $tracked += 'README.md' }
-    Invoke-BuildTool git ($gitRoot + @('add', '--all', '--') + $tracked)
-    $tree = Invoke-BuildTool git ($gitRoot + 'write-tree')
-    $commitFile = Join-Path $provenance 'refs\heads\build-source'
-    $commit = if (Test-Path $commitFile) { (Get-Content $commitFile -Raw).Trim() }
-    $lastTree = if ($commit) { Invoke-BuildTool git ($gitRoot + @('rev-parse', "$commit^{tree}")) }
-    if ($tree -ne $lastTree) {
-        $identity = @('-c', 'user.name=Tray Drive Size Build', '-c', 'user.email=build@localhost')
-        $parent = if ($commit) { @('-p', $commit) } else { @() }
-        $commit = Invoke-BuildTool git ($gitRoot + $identity + @('commit-tree', $tree,
-            '-m', 'Snapshot source for the Tray Drive Size build') + $parent)
-        Invoke-BuildTool git ($gitRoot + @('update-ref', 'refs/heads/build-source', $commit))
-    }
+    $commit = Invoke-BuildTool git @('rev-parse', '--verify', 'HEAD')
+    $workingTree = Invoke-BuildTool git @('status', '--porcelain', '--untracked-files=normal')
+    if ($workingTree) { $commit += ' (modified)' }
     Set-Content -LiteralPath (Join-Path $output 'build_commit.h') -Encoding ascii -Value (
         '#define TDS_SOURCE_COMMIT L"' + $commit + '"')
     if ($PrepareOnly) { return }
@@ -106,7 +99,7 @@ try {
         Invoke-BuildTool $linker ($linkOptions + @('/SUBSYSTEM:CONSOLE,6.01',
             '/ENTRY:mainCRTStartup', "/OUT:$testExe", $testObject) +
             $objects + $resource + $libraries)
-        Invoke-BuildTool $testExe @()
+        Invoke-IsolatedTest $testExe
     }
     if ($EndToEnd) {
         $testObject = Join-Path $output 'end_to_end.obj'
@@ -116,7 +109,7 @@ try {
         Invoke-BuildTool $linker ($linkOptions + @('/SUBSYSTEM:CONSOLE,6.01',
             '/ENTRY:mainCRTStartup', "/OUT:$testExe", $testObject) +
             $supportObjects + $resource + $libraries)
-        Invoke-BuildTool $testExe @()
+        Invoke-IsolatedTest $testExe
     }
 } finally {
     Pop-Location

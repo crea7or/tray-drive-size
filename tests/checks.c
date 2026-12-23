@@ -101,6 +101,35 @@ static BOOL CheckRegistryValues(void)
     CHECK(actual.drives == selected.drives && actual.freeColor == selected.freeColor);
     CHECK(actual.usedColor == selected.usedColor && actual.interval == selected.interval);
     CHECK(actual.automaticStart == selected.automaticStart);
+    {
+        WCHAR path[MAX_PATH];
+        Settings changed = selected;
+        HANDLE locked;
+        BOOL saved;
+        CHECK(SettingsPath(path));
+        locked = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL, NULL);
+        CHECK(locked != INVALID_HANDLE_VALUE);
+        changed.interval = 10;
+        changed.automaticStart = TRUE;
+        saved = SaveSettings(&changed, &selected);
+        CloseHandle(locked);
+        CHECK(!saved);
+        LoadSettings(&actual);
+        CHECK(actual.interval == selected.interval && actual.automaticStart == selected.automaticStart);
+        bytes = sizeof(command);
+        CHECK(RegGetValueW(HKEY_CURRENT_USER, runKey, name, RRF_RT_REG_SZ, NULL,
+                          command, &bytes) == ERROR_FILE_NOT_FOUND);
+    }
+    {
+        const WCHAR otherCopy[] = L"\"E:\\Other copy\\TrayDriveSize.exe\"";
+        CHECK(RegSetKeyValueW(HKEY_CURRENT_USER, runKey, name, REG_SZ, otherCopy,
+                             sizeof(otherCopy)) == ERROR_SUCCESS);
+        CHECK(UpdateAutomaticStart(TRUE) && UpdateAutomaticStart(FALSE));
+        bytes = sizeof(command);
+        CHECK(RegGetValueW(HKEY_CURRENT_USER, runKey, name, RRF_RT_REG_SZ, NULL,
+                          command, &bytes) == ERROR_SUCCESS && !lstrcmpW(command, otherCopy));
+    }
     return TRUE;
 }
 

@@ -85,17 +85,45 @@ static BOOL BytesForUnits(ULONGLONG units, DWORD sectors, DWORD bytes, ULONGLONG
     return TRUE;
 }
 
-static BOOL QuotasDoNotLimitSpace(const WCHAR *root)
+typedef struct {
+    WCHAR volume[64];
+    ULONGLONG callerCapacity;
+    ULONGLONG expires;
+    BOOL unrestricted;
+} QuotaCacheEntry;
+
+static SRWLOCK quotaCacheLock = SRWLOCK_INIT;
+static QuotaCacheEntry quotaCache[DRIVE_COUNT];
+
+static BOOL QuotasDoNotLimitSpace(unsigned drive, LPCWSTR root, ULONGLONG callerCapacity)
 {
     DWORD flags;
     DWORD state = DISKQUOTA_STATE_ENFORCE;
     HRESULT result;
     DiskQuota *control = NULL;
+    WCHAR volume[64];
+    BOOL cacheable;
+    BOOL unrestricted;
+    ULONGLONG now;
+    QuotaCacheEntry *entry = &quotaCache[drive];
 
     if (!GetVolumeInformationW(root, NULL, 0, NULL, NULL, &flags, NULL, 0))
         return FALSE;
     if (!(flags & FILE_VOLUME_QUOTAS))
         return TRUE;
+
+    cacheable = GetVolumeNameForVolumeMountPointW(root, volume, ARRAYSIZE(volume));
+    now = GetTickCount64();
+    if (cacheable) {
+        AcquireSRWLockShared(&quotaCacheLock);
+        if (now < entry->expires && callerCapacity == entry->callerCapacity &&
+            !lstrcmpiW(volume, entry->volume)) {
+            unrestricted = entry->unrestricted;
+            ReleaseSRWLockShared(&quotaCacheLock);
+            return unrestricted;
+        }
+        ReleaseSRWLockShared(&quotaCacheLock);
+    }
 
     result = CoCreateInstance(&CLSID_DiskQuotaControl, NULL, CLSCTX_INPROC_SERVER,
                               &IID_IDiskQuotaControl, (void **)&control);
@@ -105,7 +133,16 @@ static BOOL QuotasDoNotLimitSpace(const WCHAR *root)
     if (SUCCEEDED(result))
         result = control->vtable->GetQuotaState(control, &state);
     control->vtable->base.Release((IConnectionPointContainer *)control);
-    return SUCCEEDED(result) && !(state & DISKQUOTA_STATE_ENFORCE);
+    unrestricted = SUCCEEDED(result) && !(state & DISKQUOTA_STATE_ENFORCE);
+    if (cacheable && SUCCEEDED(result)) {
+        AcquireSRWLockExclusive(&quotaCacheLock);
+        lstrcpyW(entry->volume, volume);
+        entry->callerCapacity = callerCapacity;
+        entry->expires = now + 30000;
+        entry->unrestricted = unrestricted;
+        ReleaseSRWLockExclusive(&quotaCacheLock);
+    }
+    return unrestricted;
 }
 
 static BOOL ReadNtfsCapacity(const WCHAR *root, ULONGLONG *capacity)
@@ -155,7 +192,7 @@ BOOL ReadDriveSpace(unsigned drive, SpaceReading *reading)
             if (BytesForUnits(info.ActualTotalAllocationUnits, info.SectorsPerAllocationUnit,
                               info.BytesPerSector, &capacity))
                 result = MeasureSpace(capacity, freeBytes.QuadPart, reading);
-        } else if (QuotasDoNotLimitSpace(root)) {
+        } else if (QuotasDoNotLimitSpace(drive, root, callerCapacity.QuadPart)) {
             result = MeasureSpace(callerCapacity.QuadPart, freeBytes.QuadPart, reading);
         } else if (ReadNtfsCapacity(root, &capacity)) {
             result = MeasureSpace(capacity, freeBytes.QuadPart, reading);
