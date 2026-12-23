@@ -64,16 +64,16 @@ static BOOL CheckTooltip(void)
         if (amounts[i]) {
             CHECK(MeasureSpace(2 * amounts[i], amounts[i], &reading));
             FormatDriveTooltip(tooltip, &reading);
-            wsprintfW(expected, L"Free 50%% (%s)\nAllocated 50%% (%s)", labels[i], labels[i]);
+            wsprintfW(expected, L"Free 50%% (%s)\nUsed 50%% (%s)", labels[i], labels[i]);
             CHECK(!lstrcmpW(tooltip, expected));
         }
     }
     CHECK(MeasureSpace(200, 199, &reading));
     FormatDriveTooltip(tooltip, &reading);
-    CHECK(!lstrcmpW(tooltip, L"Free 99% (199 B)\nAllocated 1% (1 B)"));
+    CHECK(!lstrcmpW(tooltip, L"Free 99% (199 B)\nUsed 1% (1 B)"));
     CHECK(MeasureSpace(MAXULONGLONG, 0, &reading));
     FormatDriveTooltip(tooltip, &reading);
-    CHECK(!lstrcmpW(tooltip, L"Free 0% (0 B)\nAllocated 100% (18446744 TB)"));
+    CHECK(!lstrcmpW(tooltip, L"Free 0% (0 B)\nUsed 100% (18446744 TB)"));
     return TRUE;
 }
 
@@ -89,7 +89,7 @@ static BOOL CheckRegistryValues(void)
 
     LoadSettings(&defaults);
     CHECK(defaults.drives == 0 && defaults.interval == 1 && defaults.automaticStart);
-    CHECK(defaults.freeColor == RGB(0, 255, 0) && defaults.allocatedColor == RGB(255, 0, 0));
+    CHECK(defaults.freeColor == RGB(0, 255, 0) && defaults.usedColor == RGB(255, 0, 0));
     CHECK(UpdateAutomaticStart(TRUE));
     CHECK(RegGetValueW(HKEY_CURRENT_USER, runKey, name, RRF_RT_REG_SZ, NULL,
                       command, &bytes) == ERROR_SUCCESS);
@@ -99,7 +99,7 @@ static BOOL CheckRegistryValues(void)
                       command, &bytes) == ERROR_FILE_NOT_FOUND);
     LoadSettings(&actual);
     CHECK(actual.drives == selected.drives && actual.freeColor == selected.freeColor);
-    CHECK(actual.allocatedColor == selected.allocatedColor && actual.interval == selected.interval);
+    CHECK(actual.usedColor == selected.usedColor && actual.interval == selected.interval);
     CHECK(actual.automaticStart == selected.automaticStart);
     return TRUE;
 }

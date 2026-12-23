@@ -7,7 +7,7 @@ typedef struct {
     HICON levels[15];
     HICON unavailable;
     COLORREF freeColor;
-    COLORREF allocatedColor;
+    COLORREF usedColor;
     int width;
     int height;
     BOOL drawDriveLetter;
@@ -21,7 +21,7 @@ typedef struct {
 
 SIZE TrayIconSize(void);
 IconSet *GetDriveIcons(IconCache *cache, unsigned drive, SIZE size,
-                       COLORREF freeColor, COLORREF allocatedColor, BOOL drawDriveLetter);
+                       COLORREF freeColor, COLORREF usedColor, BOOL drawDriveLetter);
 void FreeDriveIcons(IconCache *cache);
 
 #endif

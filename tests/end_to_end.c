@@ -105,9 +105,9 @@ static BOOL WINAPI TrackMenu(HMENU menu, UINT flags, int x, int y, int reserved,
     ++menuCalls;
     defaultMenuItem = GetMenuDefaultItem(menu, FALSE, 0);
     exploreMenuState = GetMenuState(menu, 4, MF_BYCOMMAND);
-    if (GetMenuItemCount(menu) != 6 || GetMenuItemID(menu, 0) != 4 ||
-        GetMenuItemID(menu, 2) != 1 || GetMenuItemID(menu, 3) != 2 ||
-        GetMenuItemID(menu, 5) != 3)
+    if (GetMenuItemCount(menu) != 7 || GetMenuItemID(menu, 0) != 4 ||
+        GetMenuItemID(menu, 1) != 5 || GetMenuItemID(menu, 3) != 1 ||
+        GetMenuItemID(menu, 4) != 2 || GetMenuItemID(menu, 6) != 3)
         ++badMenu;
     return (BOOL)menuChoice;
 }
@@ -180,6 +180,7 @@ static BOOL WINAPI MonitorInfo(HMONITOR monitor, LPMONITORINFO info)
 #undef CancelWaitableTimer
 #undef SetWaitableTimer
 #undef GetMonitorInfoW
+#include "../src/size_explorer.c"
 
 #define REQUIRE(condition) do { if (!(condition)) { puts("FAIL: " #condition); return FALSE; } } while (0)
 #define STEP(id, text) puts(id " " text)
@@ -282,6 +283,29 @@ static BOOL SaveMask(DWORD mask)
     return TRUE;
 }
 
+static BOOL HasAppStyle(HWND win, HWND control)
+{
+    static HICON largeIconExpected, smallIconExpected;
+    NONCLIENTMETRICSW metrics = {0};
+    LOGFONTW actual = {0};
+    HICON currentLarge = (HICON)SendMessageW(win, WM_GETICON, ICON_BIG, 0);
+    HICON currentSmall = (HICON)SendMessageW(win, WM_GETICON, ICON_SMALL, 0);
+    HFONT font = (HFONT)SendMessageW(control, WM_GETFONT, 0, 0);
+    metrics.cbSize = sizeof(metrics);
+    REQUIRE(currentLarge && currentSmall && font);
+    if (!largeIconExpected) {
+        largeIconExpected = currentLarge;
+        smallIconExpected = currentSmall;
+    }
+    REQUIRE(currentLarge == largeIconExpected && currentSmall == smallIconExpected);
+    REQUIRE(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0));
+    REQUIRE(GetObjectW(font, sizeof(actual), &actual) == sizeof(actual));
+    REQUIRE(!lstrcmpW(actual.lfFaceName, metrics.lfMessageFont.lfFaceName) &&
+            actual.lfHeight == metrics.lfMessageFont.lfHeight &&
+            actual.lfWeight == metrics.lfMessageFont.lfWeight);
+    return TRUE;
+}
+
 static BOOL TestUi(void)
 {
     unsigned icon;
@@ -303,6 +327,7 @@ static BOOL TestUi(void)
     REQUIRE(!exploreCalls);
     Menu(TRAY_EMPTY, MENU_ABOUT);
     REQUIRE(aboutWindow && !optionsWindow && IsWindowVisible(aboutWindow));
+    REQUIRE(HasAppStyle(aboutWindow, GetDlgItem(aboutWindow, IDC_BUILD_VERSION)));
     REQUIRE(TextEquals(GetDlgItem(aboutWindow, IDC_BUILD_VERSION), L"Version " TDS_VERSION));
     REQUIRE(TextEquals(GetDlgItem(aboutWindow, IDC_BUILD_COMMIT), L"Commit " TDS_SOURCE_COMMIT));
     for (HWND child = GetWindow(aboutWindow, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
@@ -320,6 +345,7 @@ static BOOL TestUi(void)
     REQUIRE(!aboutWindow && !IsWindowVisible(mainWindow));
 
     REQUIRE(OpenOptions() && !aboutWindow);
+    REQUIRE(HasAppStyle(optionsWindow, GetDlgItem(optionsWindow, IDC_INTERVAL)));
     list = GetDlgItem(optionsWindow, IDC_DRIVE_LIST);
     count = ListView_GetItemCount(list);
     REQUIRE(count == 2);
@@ -338,17 +364,17 @@ static BOOL TestUi(void)
     REQUIRE(!ListView_GetCheckState(list, 0) && !ListView_GetCheckState(list, 1));
     STEP("SWFN-36", "PASS two valid letters included once; invalid letter and unlettered volume excluded; checkboxes independent.");
     REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_FREE_COLOR), L"#00FF00"));
-    REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_ALLOCATED_COLOR), L"#FF0000"));
+    REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_USED_COLOR), L"#FF0000"));
     pickerColor = RGB(18, 52, 86);
     Command(optionsWindow, IDC_FREE_COLOR);
     REQUIRE(options.draft.freeColor == pickerColor);
     REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_FREE_COLOR), L"#123456"));
-    REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_ALLOCATED_COLOR), L"#FF0000"));
+    REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_USED_COLOR), L"#FF0000"));
     pickerColor = RGB(171, 205, 239);
-    Command(optionsWindow, IDC_ALLOCATED_COLOR);
-    REQUIRE(options.draft.allocatedColor == pickerColor);
+    Command(optionsWindow, IDC_USED_COLOR);
+    REQUIRE(options.draft.usedColor == pickerColor);
     REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_FREE_COLOR), L"#123456"));
-    REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_ALLOCATED_COLOR), L"#ABCDEF"));
+    REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_USED_COLOR), L"#ABCDEF"));
     STEP("SWFN-43", "PARTIAL both control commands update their own RGB value and text; native modal picker interaction was simulated.");
     REQUIRE(IsDlgButtonChecked(optionsWindow, IDC_AUTOSTART) == BST_CHECKED);
     REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_INTERVAL), L"1"));
@@ -460,7 +486,7 @@ static BOOL TestDriveInputs(void)
         SetEvent(polling.timer);
         REQUIRE(WaitForCount(D_DRIVE, d + 1) && WaitForLevel(C_DRIVE, index, TRUE));
         REQUIRE(shellImages[C_DRIVE + 1] == GetDriveIcons(&icons, C_DRIVE, TrayIconSize(),
-                   settings.freeColor, settings.allocatedColor, settings.drawDriveLetter != 0)->levels[index]);
+                   settings.freeColor, settings.usedColor, settings.drawDriveLetter != 0)->levels[index]);
     }
     Supply(C_DRIVE, 2800, 2400);
     SetEvent(polling.timer);
@@ -474,13 +500,13 @@ static BOOL TestDriveInputs(void)
     Supply(C_DRIVE, 2000, 1000);
     SetEvent(polling.timer);
     REQUIRE(WaitForLevel(C_DRIVE, 7, TRUE));
-    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (1 KB)\nAllocated 50% (1 KB)"));
+    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (1 KB)\nUsed 50% (1 KB)"));
     Supply(C_DRIVE, 4000, 2000);
     d = queryCount[D_DRIVE];
     SetEvent(polling.timer);
     REQUIRE(WaitForCount(D_DRIVE, d + 1));
     Pump();
-    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (2 KB)\nAllocated 50% (2 KB)"));
+    REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Free 50% (2 KB)\nUsed 50% (2 KB)"));
     validOther = shellImages[D_DRIVE + 1];
     for (index = 0; index < 3; ++index) {
         Supply(C_DRIVE, 7000, 7000);
@@ -495,7 +521,7 @@ static BOOL TestDriveInputs(void)
         REQUIRE(WaitForLevel(C_DRIVE, 0, FALSE));
         REQUIRE(!lstrcmpW(shellTips[C_DRIVE + 1], L"Drive space unavailable"));
         REQUIRE(shellImages[C_DRIVE + 1] == GetDriveIcons(&icons, C_DRIVE, TrayIconSize(),
-                    settings.freeColor, settings.allocatedColor, settings.drawDriveLetter != 0)->unavailable);
+                    settings.freeColor, settings.usedColor, settings.drawDriveLetter != 0)->unavailable);
         REQUIRE(shellImages[D_DRIVE + 1] == validOther);
     }
     Supply(C_DRIVE, 7000, 1400);
@@ -624,7 +650,7 @@ static BOOL TestNewOptions(void)
     pickerColor = RGB(18, 52, 86);
     Command(optionsWindow, IDC_FREE_COLOR);
     pickerColor = RGB(171, 205, 239);
-    Command(optionsWindow, IDC_ALLOCATED_COLOR);
+    Command(optionsWindow, IDC_USED_COLOR);
     SetDlgItemInt(optionsWindow, IDC_INTERVAL, 30, FALSE);
     CheckDlgButton(optionsWindow, IDC_AUTOSTART, BST_UNCHECKED);
     CheckDlgButton(optionsWindow, IDC_DRIVE_LETTER, BST_UNCHECKED);
@@ -632,7 +658,7 @@ static BOOL TestNewOptions(void)
     REQUIRE(!optionsWindow && SettingsPath(path));
     { WCHAR letters[16]; GetPrivateProfileStringW(L"Options", L"Drives", L"missing", letters, ARRAYSIZE(letters), path); REQUIRE(!lstrcmpW(letters, L"C,E")); }
     REQUIRE(GetPrivateProfileIntW(L"Options", L"FreeColor", -1, path) == RGB(18, 52, 86));
-    REQUIRE(GetPrivateProfileIntW(L"Options", L"AllocatedColor", -1, path) == RGB(171, 205, 239));
+    REQUIRE(GetPrivateProfileIntW(L"Options", L"UsedColor", -1, path) == RGB(171, 205, 239));
     REQUIRE(GetPrivateProfileIntW(L"Options", L"PollingInterval", -1, path) == 30);
     REQUIRE(GetPrivateProfileIntW(L"Options", L"AutomaticStart", -1, path) == 0);
     REQUIRE(GetPrivateProfileIntW(L"Options", L"DrawDriveLetter", -1, path) == 0);
@@ -652,13 +678,18 @@ static BOOL TestNewOptions(void)
     REQUIRE(result == 0);
     STEP("SWFN-110", "PASS new process independently restored both saved dialog coordinates.");
     REQUIRE(WritePrivateProfileStringW(L"Options", L"Drives", L"20", path));
+    REQUIRE(WritePrivateProfileStringW(L"Options", L"UsedColor", NULL, path));
+    REQUIRE(WritePrivateProfileStringW(L"Options", L"AllocatedColor", L"1193046", path));
     {
         Settings previous, cleared;
         LoadSettings(&previous);
         REQUIRE(previous.drives == 20);
+        REQUIRE(previous.usedColor == 1193046);
         cleared = previous;
         cleared.drives = 0;
         REQUIRE(SaveSettings(&cleared, &previous));
+        REQUIRE(GetPrivateProfileIntW(L"Options", L"UsedColor", -1, path) == 1193046);
+        REQUIRE(GetPrivateProfileIntW(L"Options", L"AllocatedColor", -1, path) == (UINT)-1);
         {
             WCHAR letters[16];
             GetPrivateProfileStringW(L"Options", L"Drives", L"missing", letters, ARRAYSIZE(letters), path);
@@ -666,6 +697,114 @@ static BOOL TestNewOptions(void)
         }
     }
     STEP("SWFN-54", "PASS all six settings in the side-by-side INI; a new process reopened Options and verified every value.");
+    return TRUE;
+}
+
+static BOOL WaitForListing(void)
+{
+    unsigned attempt;
+    for (attempt = 0; attempt < 300; ++attempt) {
+        Pump();
+        PollScan();
+        if (!scan && visible && visible->listed)
+            return TRUE;
+        Sleep(5);
+    }
+    {
+        char report[MAX_PATH + 100];
+        wsprintfA(report, "Scan state: active=%d, listed=%d, entries=%u, path=%ls",
+                  scan != NULL, visible && visible->listed,
+                  visible ? (UINT)visible->count : 0, currentPath);
+        puts(report);
+    }
+    return FALSE;
+}
+
+static BOOL SetFixtureSize(LPCWSTR file, DWORD bytes)
+{
+    HANDLE handle = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    BOOL ok;
+    if (handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ok = SetFilePointer(handle, (LONG)bytes, NULL, FILE_BEGIN) == bytes && SetEndOfFile(handle);
+    CloseHandle(handle);
+    return ok;
+}
+
+static void NotifySizeRow(UINT code, int row)
+{
+    NMITEMACTIVATE event = {0};
+    event.hdr.hwndFrom = entryList;
+    event.hdr.code = code;
+    event.iItem = row;
+    SendMessageW(explorerWindow, WM_NOTIFY, 0, (LPARAM)&event);
+}
+
+static BOOL InspectSizeExplorer(LPCWSTR root, LPCWSTR folder, LPCWSTR nestedFile)
+{
+    WCHAR cell[64];
+    unsigned menuBefore = menuCalls;
+    Menu(TRAY_EMPTY, MENU_SIZE);
+    REQUIRE(menuCalls == menuBefore + 1 && !explorerWindow);
+    ShowSizeExplorer(mainWindow, root);
+    REQUIRE(explorerWindow);
+    REQUIRE(HasAppStyle(explorerWindow, entryList));
+    REQUIRE(ListView_GetExtendedListViewStyle(entryList) & LVS_EX_GRIDLINES);
+    STEP("SWFN-135", "PASS all three windows share the resource icons and use the Windows message font.");
+    REQUIRE(WaitForListing());
+    REQUIRE(visible->count == 2);
+    REQUIRE(!(GetWindowLongPtrW(entryList, GWL_STYLE) & WS_HSCROLL));
+    REQUIRE(SetWindowPos(explorerWindow, NULL, 0, 0, 280, 115,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+    REQUIRE(GetWindowLongPtrW(entryList, GWL_STYLE) & WS_VSCROLL);
+    REQUIRE(!(GetWindowLongPtrW(entryList, GWL_STYLE) & WS_HSCROLL));
+    ListView_GetItemText(entryList, 1, 1, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"2 KB"));
+    ListView_GetItemText(entryList, 2, 1, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"500 B"));
+    NotifySizeRow(NM_CLICK, 1);
+    REQUIRE(!lstrcmpW(currentPath, root));
+    NotifySizeRow(NM_DBLCLK, 1);
+    REQUIRE(WaitForListing() && !lstrcmpW(currentPath, folder));
+    ListView_GetItemText(entryList, 0, 0, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"..."));
+    NotifySizeRow(NM_CLICK, 0);
+    REQUIRE(!lstrcmpW(currentPath, folder));
+    NotifySizeRow(NM_DBLCLK, 0);
+    REQUIRE(!lstrcmpW(currentPath, root) && WaitForListing());
+    REQUIRE(SetFixtureSize(nestedFile, 4800));
+    NotifySizeRow(NM_DBLCLK, 1);
+    REQUIRE(visible && !visible->preview);
+    ListView_GetItemText(entryList, 1, 1, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"2 KB"));
+    REQUIRE(WaitForListing());
+    ListView_GetItemText(entryList, 1, 1, cell, ARRAYSIZE(cell));
+    REQUIRE(!lstrcmpW(cell, L"4 KB"));
+    return TRUE;
+}
+
+static BOOL TestSizeExplorer(void)
+{
+    WCHAR temp[MAX_PATH], root[MAX_PATH], folder[MAX_PATH], rootFile[MAX_PATH], nestedFile[MAX_PATH];
+    BOOL result = FALSE;
+    REQUIRE(GetTempPathW(ARRAYSIZE(temp), temp) && GetTempFileNameW(temp, L"TDS", 0, root));
+    if (!DeleteFileW(root) || !CreateDirectoryW(root, NULL))
+        return FALSE;
+    if (!JoinPath(folder, root, L"Folder") || !JoinPath(rootFile, root, L"root.bin") ||
+        !JoinPath(nestedFile, folder, L"nested.bin")) {
+        RemoveDirectoryW(root);
+        return FALSE;
+    }
+    if (CreateDirectoryW(folder, NULL) && SetFixtureSize(rootFile, 500) && SetFixtureSize(nestedFile, 2500))
+        result = InspectSizeExplorer(root, folder, nestedFile);
+    if (explorerWindow)
+        DestroyWindow(explorerWindow);
+    DeleteFileW(nestedFile);
+    DeleteFileW(rootFile);
+    RemoveDirectoryW(folder);
+    RemoveDirectoryW(root);
+    REQUIRE(result);
+    STEP("SWFN-131", "PASS native list and filesystem fixture: file and folder sizes, parent navigation, cached listing and background refresh.");
     return TRUE;
 }
 
@@ -694,6 +833,7 @@ static BOOL RunCases(void)
     SetPolling();
     SyncTray();
     REQUIRE(TestUi());
+    REQUIRE(TestSizeExplorer());
     REQUIRE(TestWindowPositions());
     REQUIRE(TestDriveInputs());
     REQUIRE(!IsWindowVisible(mainWindow));
@@ -749,7 +889,7 @@ static BOOL CheckRestoredOptions(void)
     REQUIRE(ListView_GetItemCount(list) == 3 && ListView_GetCheckState(list, 0) &&
             !ListView_GetCheckState(list, 1) && ListView_GetCheckState(list, 2));
     REQUIRE(TextEquals(GetDlgItem(optionsWindow, IDC_FREE_COLOR), L"#123456") &&
-            TextEquals(GetDlgItem(optionsWindow, IDC_ALLOCATED_COLOR), L"#ABCDEF") &&
+            TextEquals(GetDlgItem(optionsWindow, IDC_USED_COLOR), L"#ABCDEF") &&
             TextEquals(GetDlgItem(optionsWindow, IDC_INTERVAL), L"30"));
     REQUIRE(IsDlgButtonChecked(optionsWindow, IDC_AUTOSTART) == BST_UNCHECKED &&
             IsDlgButtonChecked(optionsWindow, IDC_DRIVE_LETTER) == BST_UNCHECKED);

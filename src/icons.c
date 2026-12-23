@@ -70,7 +70,7 @@ static void PaintLetter(DWORD *pixels, SIZE size, unsigned drive)
 }
 
 static HICON MakeDriveIcon(unsigned drive, SIZE size, int level, COLORREF freeColor,
-                          COLORREF allocatedColor, BOOL drawDriveLetter)
+                          COLORREF usedColor, BOOL drawDriveLetter)
 {
     BITMAPINFO dib = {0};
     struct {
@@ -116,7 +116,7 @@ static HICON MakeDriveIcon(unsigned drive, SIZE size, int level, COLORREF freeCo
                 } else if (x >= borderX && x < size.cx - borderX &&
                            y >= borderY && y < size.cy - borderY) {
                     pixels[y * size.cx + x] = OpaquePixel(
-                        y >= size.cy - borderY - filled ? allocatedColor : freeColor);
+                        y >= size.cy - borderY - filled ? usedColor : freeColor);
                 }
             }
         }
@@ -146,7 +146,7 @@ static void FreeIconSet(IconSet *set)
 }
 
 IconSet *GetDriveIcons(IconCache *cache, unsigned drive, SIZE size,
-                      COLORREF freeColor, COLORREF allocatedColor, BOOL drawDriveLetter)
+                      COLORREF freeColor, COLORREF usedColor, BOOL drawDriveLetter)
 {
     IconSet *sets = cache->sets[drive];
     IconSet fresh = {0};
@@ -156,20 +156,20 @@ IconSet *GetDriveIcons(IconCache *cache, unsigned drive, SIZE size,
     for (index = 0; index < ARRAYSIZE(cache->sets[0]); ++index) {
         slot = &sets[index];
         if (slot->width == size.cx && slot->height == size.cy &&
-            slot->freeColor == freeColor && slot->allocatedColor == allocatedColor &&
+            slot->freeColor == freeColor && slot->usedColor == usedColor &&
             slot->drawDriveLetter == drawDriveLetter) {
             slot->lastUse = ++cache->useCount;
             return slot;
         }
     }
     for (index = 0; index < ARRAYSIZE(fresh.levels); ++index) {
-        fresh.levels[index] = MakeDriveIcon(drive, size, (int)index, freeColor, allocatedColor, drawDriveLetter);
+        fresh.levels[index] = MakeDriveIcon(drive, size, (int)index, freeColor, usedColor, drawDriveLetter);
         if (!fresh.levels[index]) {
             FreeIconSet(&fresh);
             return NULL;
         }
     }
-    fresh.unavailable = MakeDriveIcon(drive, size, -1, freeColor, allocatedColor, drawDriveLetter);
+    fresh.unavailable = MakeDriveIcon(drive, size, -1, freeColor, usedColor, drawDriveLetter);
     if (!fresh.unavailable) {
         FreeIconSet(&fresh);
         return NULL;
@@ -177,7 +177,7 @@ IconSet *GetDriveIcons(IconCache *cache, unsigned drive, SIZE size,
     fresh.width = size.cx;
     fresh.height = size.cy;
     fresh.freeColor = freeColor;
-    fresh.allocatedColor = allocatedColor;
+    fresh.usedColor = usedColor;
     fresh.drawDriveLetter = drawDriveLetter;
     fresh.lastUse = ++cache->useCount;
     slot = sets[0].lastUse <= sets[1].lastUse ? &sets[0] : &sets[1];

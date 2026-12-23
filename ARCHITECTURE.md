@@ -35,7 +35,7 @@ Requirement IDs: SWFN-10, SWFN-11, SWFN-12, SWFN-14, SWFN-102, SWFN-104, SWFN-10
 
 The context menu gives access to the Options window (SWFN-6), the About window (SWFN-9), and the Exit command. Open in Explorer is the default command for a drive icon.
 
-Requirement IDs: SWFN-16, SWFN-18, SWFN-20, SWFN-21, SWFN-23, SWFN-24, SWFN-81, SWFN-111, SWFN-112, SWFN-113.
+Requirement IDs: SWFN-16, SWFN-18, SWFN-20, SWFN-21, SWFN-23, SWFN-24, SWFN-81, SWFN-111, SWFN-112, SWFN-113, SWFN-119, SWFN-120.
 
 ### Application platform and build (SWFN-7)
 
@@ -57,7 +57,7 @@ Requirement IDs: SWFN-4, SWFN-3, SWFN-35, SWFN-37, SWFN-38, SWFN-39, SWFN-40, SW
 
 ### Application core (SWFN-5)
 
-The application core reads drive space from Windows. It uses the Options settings (SWFN-6) to show drive space in the tray. The drive tooltip shows free and allocated space as whole percentages and amounts.
+The application core reads drive space from Windows. It uses the Options settings (SWFN-6) to show drive space in the tray. The drive tooltip shows free and used space as whole percentages and amounts.
 
 Space data is valid only if Windows gives successful read results. Total capacity must be greater than zero. Total free bytes must be from zero to total capacity.
 
@@ -68,12 +68,20 @@ Space data is valid only if Windows gives successful read results. Total capacit
 
 The fill levels, the rule for ties, and the indication for unavailable data are draft decisions.
 
-Requirement IDs: SWFN-55, SWFN-56, SWFN-57, SWFN-58, SWFN-60, SWFN-61, SWFN-62, SWFN-64, SWFN-66, SWFN-67, SWFN-69, SWFN-70, SWFN-71, SWFN-72, SWFN-73, SWFN-75, SWFN-76, SWFN-78, SWFN-79, SWFN-86, SWFN-87, SWFN-88, SWFN-89, SWFN-90, SWFN-92, SWFN-93, SWFN-108, SWFN-109, SWFN-115, SWFN-116, SWFN-117, SWFN-118.
+Requirement IDs: SWFN-55, SWFN-56, SWFN-57, SWFN-58, SWFN-60, SWFN-61, SWFN-62, SWFN-64, SWFN-66, SWFN-67, SWFN-69, SWFN-70, SWFN-71, SWFN-72, SWFN-73, SWFN-75, SWFN-76, SWFN-78, SWFN-79, SWFN-86, SWFN-87, SWFN-88, SWFN-89, SWFN-90, SWFN-92, SWFN-93, SWFN-108, SWFN-109, SWFN-115, SWFN-116, SWFN-117, SWFN-118, SWFN-121, SWFN-122, SWFN-123, SWFN-124, SWFN-125, SWFN-126, SWFN-127, SWFN-128, SWFN-129, SWFN-130.
 
 ## Drive tooltip implementation
 
-The polling worker supplies free and allocated byte counts in each valid reading. The window thread shows both amounts and whole percentages on separate lines in the drive tooltip. The tooltip omits the drive letter. Each amount uses the largest applicable unit from B through TB, in powers of 1000, with no fractional digits. The window thread compares formatted text after each poll so the tooltip can change when the indicator's fill level stays the same. Unavailable drives retain their existing message.
+The polling worker supplies free and used byte counts in each valid reading. The window thread shows both amounts and whole percentages on separate lines in the drive tooltip. The tooltip omits the drive letter. Each amount uses the largest applicable unit from B through TB, in powers of 1000, with no fractional digits. The window thread compares formatted text after each poll so the tooltip can change when the indicator's fill level stays the same. Unavailable drives retain their existing message.
 
 Requirements: SWFN-115, SWFN-116, SWFN-117, SWFN-118.
+
+## Size explorer implementation
+
+The drive menu opens a native Name and Size list at the selected drive root. The Name and Size list shows grid lines. Double-click a folder to open it or double-click `...` to open its parent. The window keeps up to 16 folder listings in memory. It shows cached data immediately on revisit, then a worker thread refreshes the current folder. When no cached result exists, the worker enumerates names and file sizes before calculating recursive folder totals. The scan skips directory links and marks incomplete totals. The window discards obsolete scan results after navigation.
+
+Requirements: SWFN-119 through SWFN-130 and SWFN-132. Verification: SWFN-131.
+
+Application windows use the app icon from the executable and the current Windows message font for controls. Requirements: SWFN-133 and SWFN-134. Verification: SWFN-135.
 
 Created with [Edireq](https://edireq.com).

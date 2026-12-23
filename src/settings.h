@@ -6,7 +6,7 @@
 typedef struct {
     DWORD drives;
     COLORREF freeColor;
-    COLORREF allocatedColor;
+    COLORREF usedColor;
     DWORD interval;
     DWORD automaticStart;
     DWORD drawDriveLetter;

@@ -9,11 +9,13 @@
 #include "icons.h"
 #include "resource.h"
 #include "settings.h"
+#include "size_explorer.h"
+#include "window_style.h"
 #include "version.h"
 
 enum {
     WM_TRAY = WM_APP + 1, WM_READING, WM_DISCOVERY,
-    TRAY_EMPTY = DRIVE_COUNT + 1, MENU_OPTIONS = 1, MENU_ABOUT, MENU_EXIT, MENU_EXPLORE,
+    TRAY_EMPTY = DRIVE_COUNT + 1, MENU_OPTIONS = 1, MENU_ABOUT, MENU_EXIT, MENU_EXPLORE, MENU_SIZE,
     RETRY_TIMER = 1
 };
 
@@ -239,7 +241,7 @@ static void RemoveTrayIcon(UINT id)
 static BOOL UpdateDriveIcon(unsigned drive, SIZE size)
 {
     WCHAR tooltip[DRIVE_TOOLTIP_LENGTH];
-    IconSet *set = GetDriveIcons(&icons, drive, size, settings.freeColor, settings.allocatedColor,
+    IconSet *set = GetDriveIcons(&icons, drive, size, settings.freeColor, settings.usedColor,
                                  settings.drawDriveLetter != 0);
     DriveReading *reading = &readings[drive];
 
@@ -350,7 +352,7 @@ static void DrawColorControl(DRAWITEMSTRUCT *item)
     RECT border = item->rcItem;
     RECT swatch;
     RECT text;
-    COLORREF color = item->CtlID == IDC_FREE_COLOR ? options.draft.freeColor : options.draft.allocatedColor;
+    COLORREF color = item->CtlID == IDC_FREE_COLOR ? options.draft.freeColor : options.draft.usedColor;
     HBRUSH fill = CreateSolidBrush(color);
     WCHAR hex[8];
 
@@ -369,14 +371,20 @@ static void DrawColorControl(DRAWITEMSTRUCT *item)
     ColorText(hex, color);
     SetTextColor(item->hDC, GetSysColor(COLOR_BTNTEXT));
     SetBkMode(item->hDC, TRANSPARENT);
-    DrawTextW(item->hDC, hex, -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    {
+        HFONT font = (HFONT)SendMessageW(item->hwndItem, WM_GETFONT, 0, 0);
+        HGDIOBJ previous = font ? SelectObject(item->hDC, font) : NULL;
+        DrawTextW(item->hDC, hex, -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (previous && previous != HGDI_ERROR)
+            SelectObject(item->hDC, previous);
+    }
     if (item->itemState & ODS_FOCUS)
         DrawFocusRect(item->hDC, &border);
 }
 
 static void ChooseSettingColor(HWND dialog, int control)
 {
-    COLORREF *value = control == IDC_FREE_COLOR ? &options.draft.freeColor : &options.draft.allocatedColor;
+    COLORREF *value = control == IDC_FREE_COLOR ? &options.draft.freeColor : &options.draft.usedColor;
     CHOOSECOLORW chooser = {0};
     chooser.lStructSize = sizeof(chooser);
     chooser.hwndOwner = dialog;
@@ -474,7 +482,7 @@ static INT_PTR CALLBACK OptionsDialog(HWND dialog, UINT message, WPARAM wParam, 
         CheckDlgButton(dialog, IDC_AUTOSTART, settings.automaticStart ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dialog, IDC_DRIVE_LETTER, settings.drawDriveLetter ? BST_CHECKED : BST_UNCHECKED);
         UpdateColorControl(dialog, IDC_FREE_COLOR, settings.freeColor);
-        UpdateColorControl(dialog, IDC_ALLOCATED_COLOR, settings.allocatedColor);
+        UpdateColorControl(dialog, IDC_USED_COLOR, settings.usedColor);
         EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
         ++discoverySequence;
         discovery = CreateThread(NULL, 0, DiscoveryThread, (void *)(UINT_PTR)discoverySequence, 0, NULL);
@@ -485,7 +493,7 @@ static INT_PTR CALLBACK OptionsDialog(HWND dialog, UINT message, WPARAM wParam, 
         return TRUE;
     }
     case WM_DRAWITEM:
-        if (wParam == IDC_FREE_COLOR || wParam == IDC_ALLOCATED_COLOR) {
+        if (wParam == IDC_FREE_COLOR || wParam == IDC_USED_COLOR) {
             DrawColorControl((DRAWITEMSTRUCT *)lParam);
             return TRUE;
         }
@@ -493,7 +501,7 @@ static INT_PTR CALLBACK OptionsDialog(HWND dialog, UINT message, WPARAM wParam, 
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
         case IDC_FREE_COLOR:
-        case IDC_ALLOCATED_COLOR:
+        case IDC_USED_COLOR:
             if (HIWORD(wParam) == BN_CLICKED)
                 ChooseSettingColor(dialog, LOWORD(wParam));
             return TRUE;
@@ -553,7 +561,10 @@ static void OpenDialog(HWND *active, unsigned id, DLGPROC procedure)
 {
     if (!*active) {
         *active = CreateDialogParamW(instance, MAKEINTRESOURCEW(id), mainWindow, procedure, 0);
-        KeepDialogVisible(*active, id == IDD_OPTIONS ? L"Options" : L"About");
+        if (*active) {
+            ApplyAppWindowStyle(*active);
+            KeepDialogVisible(*active, id == IDD_OPTIONS ? L"Options" : L"About");
+        }
     }
     if (*active) {
         ShowWindow(*active, SW_SHOWNORMAL);
@@ -599,6 +610,8 @@ static void ShowTrayMenu(POINT point, UINT icon)
                 MENU_EXPLORE, L"Open in &Explorer");
     if (canExplore)
         SetMenuDefaultItem(menu, MENU_EXPLORE, FALSE);
+    AppendMenuW(menu, MF_STRING | (canExplore ? MF_ENABLED : MF_GRAYED),
+                MENU_SIZE, L"&Size explorer");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, MENU_OPTIONS, L"&Options");
     AppendMenuW(menu, MF_STRING, MENU_ABOUT, L"&About");
@@ -612,6 +625,10 @@ static void ShowTrayMenu(POINT point, UINT icon)
     switch (command) {
     case MENU_EXPLORE:
         OpenDriveInExplorer(icon);
+        break;
+    case MENU_SIZE:
+        if (IsSelectedDriveIcon(icon))
+            OpenSizeExplorer(mainWindow, (WCHAR)(L'A' + icon - 1));
         break;
     case MENU_OPTIONS:
         OpenDialog(&optionsWindow, IDD_OPTIONS, OptionsDialog);
@@ -719,6 +736,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, WCHAR *commandLine, in
         mainWindow = CreateWindowExW(WS_EX_TOOLWINDOW, className, L"Tray Drive Size",
                                     WS_POPUP, 0, 0, 0, 0, NULL, NULL, instance, NULL);
     if (mainWindow && StartPolling()) {
+        ApplyAppWindowStyle(mainWindow);
         LoadSettings(&settings);
         UpdateAutomaticStart(settings.automaticStart != 0);
         SetPolling();

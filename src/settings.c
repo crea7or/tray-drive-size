@@ -4,8 +4,9 @@
 static const WCHAR runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const WCHAR applicationName[] = L"Tray Drive Size";
 static const WCHAR section[] = L"Options";
+static const WCHAR legacyUsedColorKey[] = L"AllocatedColor";
 static const WCHAR *const keys[] = {
-    L"Drives", L"FreeColor", L"AllocatedColor", L"PollingInterval",
+    L"Drives", L"FreeColor", L"UsedColor", L"PollingInterval",
     L"AutomaticStart", L"DrawDriveLetter"
 };
 
@@ -31,11 +32,11 @@ BOOL SettingsPath(WCHAR path[MAX_PATH])
     return TRUE;
 }
 
-static DWORD ReadValue(const WCHAR *path, unsigned key, DWORD fallback, DWORD low, DWORD high)
+static DWORD ReadValue(const WCHAR *path, LPCWSTR key, DWORD fallback, DWORD low, DWORD high)
 {
     WCHAR text[24];
     DWORD value = 0;
-    DWORD length = GetPrivateProfileStringW(section, keys[key], L"", text, ARRAYSIZE(text), path);
+    DWORD length = GetPrivateProfileStringW(section, key, L"", text, ARRAYSIZE(text), path);
     DWORD index;
     if (!length || length >= ARRAYSIZE(text) - 1)
         return fallback;
@@ -60,7 +61,7 @@ static DWORD ReadDrives(const WCHAR *path)
         return 0;
     /* Accept old decimal masks until the next save writes the letter list. */
     if (value[0] >= L'0' && value[0] <= L'9')
-        return ReadValue(path, 0, 0, 0, 0x03ffffff);
+        return ReadValue(path, keys[0], 0, 0, 0x03ffffff);
     for (index = 0; index < length; index += 2) {
         WCHAR letter = value[index];
         if (letter < L'A' || letter > L'Z' ||
@@ -126,11 +127,12 @@ void LoadSettings(Settings *settings)
     if (!SettingsPath(path))
         return;
     settings->drives = ReadDrives(path);
-    settings->freeColor = ReadValue(path, 1, defaults.freeColor, 0, 0xffffff);
-    settings->allocatedColor = ReadValue(path, 2, defaults.allocatedColor, 0, 0xffffff);
-    settings->interval = ReadValue(path, 3, defaults.interval, 1, 60);
-    settings->automaticStart = ReadValue(path, 4, defaults.automaticStart, 0, 1);
-    settings->drawDriveLetter = ReadValue(path, 5, defaults.drawDriveLetter, 0, 1);
+    settings->freeColor = ReadValue(path, keys[1], defaults.freeColor, 0, 0xffffff);
+    settings->usedColor = ReadValue(path, keys[2],
+        ReadValue(path, legacyUsedColorKey, defaults.usedColor, 0, 0xffffff), 0, 0xffffff);
+    settings->interval = ReadValue(path, keys[3], defaults.interval, 1, 60);
+    settings->automaticStart = ReadValue(path, keys[4], defaults.automaticStart, 0, 1);
+    settings->drawDriveLetter = ReadValue(path, keys[5], defaults.drawDriveLetter, 0, 1);
 }
 
 BOOL UpdateAutomaticStart(BOOL enabled)
@@ -166,7 +168,7 @@ BOOL SaveSettings(const Settings *settings, const Settings *previous)
     WCHAR target[MAX_PATH];
     WCHAR temporary[MAX_PATH];
     WCHAR letters[52];
-    const DWORD values[] = {settings->drives, settings->freeColor, settings->allocatedColor,
+    const DWORD values[] = {settings->drives, settings->freeColor, settings->usedColor,
         settings->interval, settings->automaticStart, settings->drawDriveLetter};
     unsigned i;
     unsigned length = 0;
@@ -193,6 +195,8 @@ BOOL SaveSettings(const Settings *settings, const Settings *previous)
         if (!WritePrivateProfileStringW(section, keys[i], text, temporary))
             goto done;
     }
+    if (!WritePrivateProfileStringW(section, legacyUsedColorKey, NULL, temporary))
+        goto done;
     WritePrivateProfileStringW(NULL, NULL, NULL, temporary);
     if (!UpdateAutomaticStart(settings->automaticStart != 0))
         goto done;

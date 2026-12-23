@@ -4,7 +4,7 @@ Tray Drive Size is a real-world example of using [edireq.com](https://edireq.com
 
 See the exported [requirements](REQUIREMENTS.md) and [verification procedures](VERIFICATION.md) to follow the links from what the app must do to how it is tested.
 
-Tray Drive Size shows free and allocated space for selected lettered drives in the Windows notification area. Right-click a tray icon to open Options, see the About window, or exit. Windows can put new icons in the notification area overflow.
+Tray Drive Size shows free and used space for selected lettered drives in the Windows notification area. Right-click a tray icon to open Options, see the About window, or exit. Windows can put new icons in the notification area overflow.
 
 On first start, no drives are selected. Automatic start at Windows sign-in is on by default. Use Options to select drives, set both indicator colors, change the polling interval, or turn automatic start off. Settings apply when you select **Save**.
 

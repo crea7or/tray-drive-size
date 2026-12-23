@@ -10,11 +10,12 @@ typedef struct {
     double percent;
     unsigned level;
     ULONGLONG freeBytes;
-    ULONGLONG allocatedBytes;
+    ULONGLONG usedBytes;
 } SpaceReading;
 
 BOOL MeasureSpace(ULONGLONG capacity, ULONGLONG freeBytes, SpaceReading *reading);
 void FormatDriveTooltip(WCHAR text[DRIVE_TOOLTIP_LENGTH], const SpaceReading *reading);
+void FormatSizeAmount(WCHAR text[32], ULONGLONG bytes);
 BOOL ReadDriveSpace(unsigned drive, SpaceReading *reading);
 DWORD DiscoverDrives(void);
 

@@ -218,6 +218,22 @@ Section ID: SWFN-100-SEC-3
 
 - The linker uses `libs/msvcrt.lib` from the project. A file with the same name elsewhere does not satisfy this check.
 
+#### [SWFN-135] Application window icons and system font
+
+**Verifies:** SWFN-133, SWFN-134
+
+**Procedure**
+
+1. Open Options, About, and Size explorer.
+2. Examine the window icons.
+3. Read the current Windows message font.
+4. Compare the font of the controls in each window with the Windows message font.
+
+**Expected results**
+
+- Each window uses the application icon.
+- The controls in each window use the current Windows message font.
+
 ### 4 Application options
 
 Section ID: SWFN-100-SEC-4
@@ -256,14 +272,14 @@ Section ID: SWFN-100-SEC-4
 3. Open the free space color picker.
 4. Set the free space color to `#123456`.
 5. Record both samples and text values.
-6. Open the allocated space color picker.
-7. Set the allocated space color to `#ABCDEF`.
+6. Open the used space color picker.
+7. Set the used space color to `#ABCDEF`.
 8. Record both samples and text values again.
 
 **Expected results**
 
-- The initial free space color is `#00FF00`. The initial allocated space color is `#FF0000`.
-- Each picker sets only its color. After the first change, the allocated space color is still `#FF0000`.
+- The initial free space color is `#00FF00`. The initial used space color is `#FF0000`.
+- Each picker sets only its color. After the first change, the used space color is still `#FF0000`.
 - The sample for each setting has the selected RGB color. Each text value has six hexadecimal digits after `#`.
 
 #### [SWFN-47] Polling interval in Options
@@ -326,7 +342,7 @@ Section ID: SWFN-100-SEC-4
 1. Use a test system with three valid lettered drives: C, D, and E.
 2. Select C and E in Options.
 3. Set free space to `#123456`.
-4. Set allocated space to `#ABCDEF`.
+4. Set used space to `#ABCDEF`.
 5. Set the polling interval to 30 seconds.
 6. Set automatic start off.
 7. Clear the drive letter checkbox.
@@ -343,7 +359,7 @@ Section ID: SWFN-100-SEC-4
 
 - Only C and E are selected.
 - The free space color is `#123456`.
-- The allocated space color is `#ABCDEF`.
+- The used space color is `#ABCDEF`.
 - The polling interval is 30 seconds.
 - The automatic start checkbox is clear.
 - The INI file next to the executable contains the saved values for all six Options settings.
@@ -485,12 +501,12 @@ Use 16 × 16 tray icons. Clear the drive letter checkbox. Save Options.
 **Procedure**
 
 1. Supply valid space data for a volume with a capacity of 2800 bytes.
-2. Supply allocated byte counts from 0 to 2800 in steps of 200.
+2. Supply used byte counts from 0 to 2800 in steps of 200.
 3. Examine the 14 × 14 area after each successful poll.
 4. For each threshold from 100 to 2700 bytes in steps of 200, supply one byte below it.
 5. Supply the threshold value.
 6. Supply one byte above the threshold.
-7. Change the allocated byte count from 400 to 2200.
+7. Change the used byte count from 400 to 2200.
 8. Record the next successful poll and the icon update.
 
 **Expected results**
@@ -506,7 +522,7 @@ Use 16 × 16 tray icons. Clear the drive letter checkbox. Save Options.
 **Procedure**
 
 1. Use Windows small-icon dimensions of 16 × 16 pixels.
-2. Select two drives with valid space data and an allocated space level between 0 and 14.
+2. Select two drives with valid space data and an used space level between 0 and 14.
 3. Clear the drive letter checkbox in Options.
 4. Save Options.
 5. Trace image generation in a new application process.
@@ -514,7 +530,7 @@ Use 16 × 16 tray icons. Clear the drive letter checkbox. Save Options.
 7. Set the free space color to `#123456`.
 8. Save Options.
 9. Examine both areas after the next successful poll.
-10. Set the allocated space color to `#ABCDEF`.
+10. Set the used space color to `#ABCDEF`.
 11. Save Options.
 12. Examine both areas after the next successful poll.
 13. Set the drive letter checkbox.
@@ -527,7 +543,7 @@ Use 16 × 16 tray icons. Clear the drive letter checkbox. Save Options.
 - The process generates each icon at the Windows small-icon width and height.
 - At 16 × 16 pixels, the fill area is 14 × 14 pixels. Each outer edge has a one-pixel transparent border.
 - At the larger size, the fill area and border scale with the icon dimensions.
-- A change to one color changes only its area. Allocated space fills from the bottom.
+- A change to one color changes only its area. Used space fills from the bottom.
 - Each icon shows the correct letter when the setting is on. Each outline RGB component is 255 minus the letter component.
 
 #### [SWFN-77] Reuse of generated tray icons
@@ -579,5 +595,28 @@ Set the drive letter checkbox in Options. Save Options.
 - For each invalid sample, the tooltip reads `Drive space unavailable`. The icon shows the correct drive letter and has no rectangular indicator.
 - The icon for the other drive keeps its indicator.
 - The first successful read restores the affected indicator at the new level. The tooltip no longer gives the unavailable message.
+
+#### [SWFN-131] Size explorer navigation, sizes, and refresh
+
+**Verifies:** SWFN-119, SWFN-120, SWFN-121, SWFN-122, SWFN-123, SWFN-124, SWFN-125, SWFN-126, SWFN-127, SWFN-128, SWFN-129, SWFN-130, SWFN-132
+
+**Procedure**
+
+1. Prepare a drive with an ordinary file, a folder with nested files, and an unreadable folder.
+2. Select Size explorer on the tray icon for that drive.
+3. Examine the root entries and sizes.
+4. Examine the grid lines. Single-click the folder with nested files. Then double-click that folder.
+5. Double-click the `...` entry.
+6. Change a file size in the folder.
+7. Double-click the folder again.
+8. Examine the list before and after the background read.
+
+**Expected results**
+
+- The window opens at the selected drive root and lists its immediate files and folders.
+- File sizes show their data lengths. Folder sizes include files in subfolders. Amounts use the same whole units as the tray tooltip.
+- A folder with incomplete size data has an indication.
+- The list shows horizontal and vertical grid lines. A single click only selects a folder. A double-click opens it. Double-clicking the `...` entry opens the parent folder. The entry is absent at the drive root.
+- The cached list appears on return to the folder. The background read replaces it with current results.
 
 Created with [Edireq](https://edireq.com).

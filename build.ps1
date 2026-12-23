@@ -111,7 +111,7 @@ try {
     if ($EndToEnd) {
         $testObject = Join-Path $output 'end_to_end.obj'
         $testExe = Join-Path $output 'end_to_end.exe'
-        $supportObjects = $objects | Where-Object { (Split-Path $_ -Leaf) -notin 'app.obj', 'drive.obj' }
+        $supportObjects = $objects | Where-Object { (Split-Path $_ -Leaf) -notin 'app.obj', 'drive.obj', 'size_explorer.obj' }
         Invoke-BuildTool $compiler ($common + @("/I$root\src", "/Fo$testObject", 'tests\end_to_end.c'))
         Invoke-BuildTool $linker ($linkOptions + @('/SUBSYSTEM:CONSOLE,6.01',
             '/ENTRY:mainCRTStartup', "/OUT:$testExe", $testObject) +
